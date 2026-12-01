@@ -198,6 +198,12 @@ def _kind_config(workers: int, api_port: int) -> str:
             "networking:",
             '  apiServerAddress: "0.0.0.0"',
             f"  apiServerPort: {api_port}",
+            # Let containerd honour /etc/containerd/certs.d so nodes can pull
+            # from the portal registry over the kind network.
+            "containerdConfigPatches:",
+            '- |-',
+            '  [plugins."io.containerd.cri.v1.images".registry]',
+            '    config_path = "/etc/containerd/certs.d"',
             "nodes:",
             *nodes,
             "",
