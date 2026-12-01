@@ -31,6 +31,7 @@ The web container never receives the Podman socket. Only the localhost agent run
 ├── cache/        # cached public ovn-kubernetes checkout for deploys
 ├── builds/       # per-cluster patch worktrees
 ├── tmp/          # build scratch (kept off the small root filesystem)
+├── run/          # Podman runroot (must survive service restarts)
 ├── storage/      # isolated Podman graphroot for kind node images
 ├── data/         # portal SQLite DB, kubeconfig staging
 ├── config/       # storage.conf, portal.env, agent.token
