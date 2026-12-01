@@ -383,6 +383,24 @@ def _kind_nodes(name: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def _run_registry(log: Path) -> int:
+    return _run_logged(
+        [
+            PODMAN_BIN,
+            "run",
+            "-d",
+            "--restart=always",
+            "-p",
+            f"127.0.0.1:{REGISTRY_PORT}:5000",
+            "--name",
+            REGISTRY_NAME,
+            REGISTRY_IMAGE,
+        ],
+        log,
+        timeout=600,
+    )
+
+
 def _ensure_registry(name: str, cluster_dir: Path) -> None:
     """Run the portal registry and point kind nodes at it over the kind network."""
     log = cluster_dir / "build.log"
@@ -390,27 +408,18 @@ def _ensure_registry(name: str, cluster_dir: Path) -> None:
         [PODMAN_BIN, "inspect", "-f", "{{.State.Running}}", REGISTRY_NAME]
     )
     if rc != 0:
-        rc = _run_logged(
-            [
-                PODMAN_BIN,
-                "run",
-                "-d",
-                "--restart=always",
-                "-p",
-                f"127.0.0.1:{REGISTRY_PORT}:5000",
-                "--name",
-                REGISTRY_NAME,
-                REGISTRY_IMAGE,
-            ],
-            log,
-            timeout=600,
-        )
+        rc = _run_registry(log)
         if rc != 0:
             raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
     elif out.strip() != "true":
         rc = _run_logged([PODMAN_BIN, "start", REGISTRY_NAME], log, timeout=120)
         if rc != 0:
-            raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
+            # The container metadata can outlive its runtime state (for example
+            # after a storage runroot wipe); recreate it instead of failing.
+            _run_capture([PODMAN_BIN, "rm", "-f", REGISTRY_NAME], timeout=120)
+            rc = _run_registry(log)
+            if rc != 0:
+                raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
 
     rc, out, _ = _run_capture(
         [

@@ -18,8 +18,6 @@ Environment=MAX_CLUSTERS=3
 Environment=MAX_CLUSTER_WORKERS=5
 Environment=DEFAULT_NODE_IMAGE=kindest/node:v1.34.0
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
-RuntimeDirectory=kind-lab
-RuntimeDirectoryMode=0750
 Restart=on-failure
 RestartSec=5
 

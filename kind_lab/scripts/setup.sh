@@ -13,7 +13,7 @@ if [[ ! -f "$SRC/Containerfile" ]]; then
   exit 1
 fi
 
-mkdir -p "$ROOT"/{storage,data,config,clusters,cache,tmp}
+mkdir -p "$ROOT"/{storage,data,config,clusters,cache,tmp,run}
 
 missing=()
 for bin in git helm skopeo kind podman kubectl; do
@@ -28,7 +28,7 @@ cat > "$ROOT/config/storage.conf" <<EOF
 [storage]
 driver = "overlay"
 graphroot = "$ROOT/storage"
-runroot = "/run/kind-lab/storage"
+runroot = "$ROOT/run"
 EOF
 
 if command -v semanage >/dev/null 2>&1; then
@@ -36,7 +36,9 @@ if command -v semanage >/dev/null 2>&1; then
     || semanage fcontext -m -t container_var_lib_t "$ROOT/storage(/.*)?"
   semanage fcontext -a -t container_file_t "$ROOT/data(/.*)?" 2>/dev/null \
     || semanage fcontext -m -t container_file_t "$ROOT/data(/.*)?"
-  restorecon -Rv "$ROOT/storage" "$ROOT/data" >/dev/null
+  semanage fcontext -a -t container_var_lib_t "$ROOT/run(/.*)?" 2>/dev/null \
+    || semanage fcontext -m -t container_var_lib_t "$ROOT/run(/.*)?"
+  restorecon -Rv "$ROOT/storage" "$ROOT/run" "$ROOT/data" >/dev/null
 fi
 
 if [[ ! -s "$ROOT/config/agent.token" ]]; then
