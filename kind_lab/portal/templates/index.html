@@ -12,13 +12,14 @@
     {% if health.podman %}<span>{{ health.podman }}</span>{% endif %}
     {% if health.clusters is defined %}<span>{{ health.clusters }} host cluster(s)</span>{% endif %}
     {% if health.ovn_repo %}<span>ovn-k repo {{ health.ovn_repo }}</span>{% endif %}
+    {% if health.registry is defined %}<span>registry {{ 'up' if health.registry else 'down' }}</span>{% endif %}
     {% if health.error %}<span>{{ health.error }}</span>{% endif %}
   </div>
 </section>
 
 <section class="card">
   <h2>New cluster</h2>
-  <form method="post" action="{{ url_for('create_cluster_form') }}" class="grid-form">
+  <form method="post" action="{{ url_for('create_cluster_form') }}" enctype="multipart/form-data" class="grid-form">
     <label>Name
       <input name="name" pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" minlength="3" maxlength="30" placeholder="demo" required>
     </label>
@@ -38,12 +39,34 @@
     <label>Node image
       <input name="image" value="kindest/node:v1.34.0" required>
     </label>
-    <label>OVN-Kubernetes image (optional)
+    <label>OVN-Kubernetes source
+      <select name="source_type" id="source-type">
+        <option value="image" selected>Prebuilt image</option>
+        <option value="patch">Patch file</option>
+      </select>
+    </label>
+    <label data-source="image">OVN-Kubernetes image (optional)
       <input name="ovn_image" placeholder="quay.io/org/ovn-kubernetes:tag">
+    </label>
+    <label data-source="patch">Patch file (max 2 MiB)
+      <input type="file" name="patch" accept=".patch,.diff">
+    </label>
+    <label data-source="patch">Base commit (optional)
+      <input name="base_sha" placeholder="upstream master SHA">
     </label>
     <button type="submit">Create cluster</button>
   </form>
   <p class="muted small">Limits: {{ limits.clusters }} clusters, {{ limits.workers }} total workers, {{ limits.ttl }} hours maximum lifetime.</p>
+  <script>
+    const sourceSelect = document.getElementById('source-type');
+    function syncSourceFields() {
+      document.querySelectorAll('[data-source]').forEach((el) => {
+        el.style.display = el.dataset.source === sourceSelect.value ? '' : 'none';
+      });
+    }
+    sourceSelect.addEventListener('change', syncSourceFields);
+    syncSourceFields();
+  </script>
 </section>
 
 <section class="card">
@@ -67,6 +90,7 @@
         <tr>
           <td><strong>{{ cluster.name }}</strong>
             {% if cluster.ovn_image %}<div class="muted small">{{ cluster.ovn_image }}</div>{% endif %}
+            {% if cluster.source_type == 'patch' and cluster.patch_sha %}<div class="muted small">patch {{ cluster.patch_sha }}</div>{% endif %}
             {% if cluster.ovn_repo %}<div class="muted small">ovn-k {{ cluster.ovn_repo }}</div>{% endif %}
             {% if cluster.ovn_warning %}<div class="small warn-text">{{ cluster.ovn_warning }}</div>{% endif %}
           </td>

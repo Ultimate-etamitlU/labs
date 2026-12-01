@@ -1,3 +1,4 @@
+import io
 import os
 import tempfile
 import unittest
@@ -60,6 +61,42 @@ class PortalAccessTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNotNone(row)
         self.assertEqual(row["status"], "creating")
+
+    def test_create_patch_without_login(self):
+        def fake_agent(method, path, payload=None, timeout=30):
+            if path == "/clusters":
+                return 200, {"clusters": []}
+            return 0, {}
+
+        patch_data = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+        data = {
+            "name": "patch-create",
+            "workers": "0",
+            "ttl_hours": "24",
+            "image": "kindest/node:v1.34.0",
+            "source_type": "patch",
+            "base_sha": "",
+            "patch": (io.BytesIO(patch_data), "fix.patch"),
+        }
+        with patch.object(self.app_module, "agent_request", side_effect=fake_agent):
+            with patch.object(self.app_module.EXECUTOR, "submit", return_value=None):
+                response = self.client.post(
+                    "/clusters", data=data, content_type="multipart/form-data"
+                )
+
+        self.assertEqual(response.status_code, 302)
+        with closing(self.app_module.db()) as conn:
+            row = conn.execute(
+                "SELECT source_type, patch_name, patch_sha256, base_sha, ovn_image "
+                "FROM clusters WHERE name = 'patch-create'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["source_type"], "patch")
+        self.assertRegex(row["patch_name"], r"^[a-f0-9]{32}\.patch$")
+        self.assertEqual(len(row["patch_sha256"]), 64)
+        self.assertEqual(row["base_sha"], "")
+        self.assertEqual(row["ovn_image"], "")
+        self.assertTrue((self.app_module.DATA / "uploads" / row["patch_name"]).is_file())
 
     def test_dashboard_shows_ovn_image(self):
         with closing(self.app_module.db()) as conn, conn:

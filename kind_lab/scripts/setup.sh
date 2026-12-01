@@ -61,6 +61,15 @@ fi
 chown -R 1001:1001 "$ROOT/data"
 chmod 400 "$ROOT/data/agent.token"
 
+# Local registry consumed by kind nodes for patch/git builds. The agent
+# attaches it to the kind network and configures containerd on each node.
+if ! CONTAINERS_STORAGE_CONF="$ROOT/config/storage.conf" \
+  podman container exists kind-lab-registry 2>/dev/null; then
+  CONTAINERS_STORAGE_CONF="$ROOT/config/storage.conf" podman run -d \
+    --restart=always -p 127.0.0.1:5000:5000 --name kind-lab-registry \
+    docker.io/library/registry:2 >/dev/null
+fi
+
 install -m 0644 "$SRC/systemd/kind-lab-agent.service" /etc/systemd/system/kind-lab-agent.service
 install -m 0644 "$SRC/systemd/kind-lab-portal.container" /etc/containers/systemd/kind-lab-portal.container
 systemctl daemon-reload
