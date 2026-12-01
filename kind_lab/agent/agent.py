@@ -30,6 +30,7 @@ KUBECTL_BIN = os.environ.get("KUBECTL_BIN", "/usr/local/bin/kubectl")
 OC_BIN = os.environ.get("OC_BIN", "/usr/local/bin/oc")
 GIT_BIN = os.environ.get("GIT_BIN", "/usr/bin/git")
 BASH_BIN = os.environ.get("BASH_BIN", "/usr/bin/bash")
+PODMAN_BIN = os.environ.get("PODMAN_BIN", "/usr/bin/podman")
 BIND = os.environ.get("AGENT_BIND", "127.0.0.1")
 PORT = int(os.environ.get("AGENT_PORT", "19090"))
 PREFIX = "lab-"
@@ -233,6 +234,18 @@ def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
     kubeconfig = cluster_dir / "kubeconfig.yaml"
     if not kubeconfig.is_file():
         raise FileNotFoundError(f"kubeconfig missing for cluster {name}")
+
+    # kind.sh's install_image() does `podman save` on the local graphroot, so
+    # the image must exist there before the deploy runs.
+    rc = _run_logged(
+        [PODMAN_BIN, "pull", ovn_image],
+        cluster_dir / "deploy.log",
+        timeout=900,
+    )
+    if rc != 0:
+        raise RuntimeError(
+            f"failed to pull {ovn_image} (exit {rc}); see {cluster_dir / 'deploy.log'}"
+        )
 
     rc = _run_logged(
         [
