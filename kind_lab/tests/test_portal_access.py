@@ -68,6 +68,20 @@ class PortalAccessTests(unittest.TestCase):
         self.assertIn(b"Terminal", response.data)
         self.assertNotIn(b"View only", response.data)
 
+    def test_dashboard_shows_ovn_image(self):
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute(
+                "INSERT INTO clusters "
+                "(name, workers, image, ovn_image, status, created_at, expires_at) "
+                "VALUES ('ovn-image-test', 1, 'kindest/node:v1.34.0', "
+                "'quay.io/example/ovn-kubernetes:test', 'running', ?, ?)",
+                (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
+            )
+
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"quay.io/example/ovn-kubernetes:test", response.data)
+
     def test_terminal_requires_login(self):
         response = self.client.get("/clusters/1/terminal")
         self.assertEqual(response.status_code, 302)

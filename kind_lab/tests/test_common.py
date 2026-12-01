@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 import common
 
@@ -25,6 +27,41 @@ class ValidationTests(unittest.TestCase):
         for value in (0, 169, "x"):
             with self.assertRaises(ValueError):
                 common.validate_ttl_hours(value, 168)
+
+
+class OvnImageTests(unittest.TestCase):
+    def test_empty(self):
+        self.assertEqual(common.validate_ovn_image(None), "")
+        self.assertEqual(common.validate_ovn_image("  "), "")
+
+    def test_valid_refs(self):
+        for value in (
+            "quay.io/rhn_support_example/ovn-kubernetes:fix-123",
+            "ghcr.io/example/ovn-kubernetes@sha256:" + "a" * 64,
+            "ovn-kubernetes:dev",
+            "docker.io/library/ovn-kubernetes:latest",
+        ):
+            self.assertEqual(common.validate_ovn_image(value), value)
+
+    def test_registry_allowlist(self):
+        with self.assertRaises(ValueError):
+            common.validate_ovn_image("example.com/team/ovn-kubernetes:tag")
+        with self.assertRaises(ValueError):
+            common.validate_ovn_image("10.0.0.1:5000/ovn-kubernetes:tag")
+
+    def test_registry_override(self):
+        with patch.dict(os.environ, {"OVN_IMAGE_REGISTRIES": "lab.example.com"}):
+            self.assertEqual(
+                common.validate_ovn_image("lab.example.com/ovn-kubernetes:dev"),
+                "lab.example.com/ovn-kubernetes:dev",
+            )
+            with self.assertRaises(ValueError):
+                common.validate_ovn_image("quay.io/example/ovn-kubernetes:dev")
+
+    def test_invalid_refs(self):
+        for value in ("/ovn:tag", "Quay.io/x:tag", "quay.io/x:bad tag", "-bad:tag"):
+            with self.assertRaises(ValueError):
+                common.validate_ovn_image(value)
 
 
 class KubeconfigTests(unittest.TestCase):

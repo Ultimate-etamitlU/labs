@@ -11,6 +11,7 @@
     {% if health.kind %}<span>{{ health.kind }}</span>{% endif %}
     {% if health.podman %}<span>{{ health.podman }}</span>{% endif %}
     {% if health.clusters is defined %}<span>{{ health.clusters }} host cluster(s)</span>{% endif %}
+    {% if health.ovn_repo %}<span>ovn-k repo {{ health.ovn_repo }}</span>{% endif %}
     {% if health.error %}<span>{{ health.error }}</span>{% endif %}
   </div>
 </section>
@@ -38,6 +39,9 @@
     <label>Node image
       <input name="image" value="kindest/node:v1.34.0" required>
     </label>
+    <label>OVN-Kubernetes image (optional)
+      <input name="ovn_image" placeholder="quay.io/org/ovn-kubernetes:tag">
+    </label>
     <button type="submit">Create cluster</button>
   </form>
   <p class="muted small">Limits: {{ limits.clusters }} clusters, {{ limits.workers }} total workers, {{ limits.ttl }} hours maximum lifetime.</p>
@@ -63,7 +67,9 @@
       <tbody>
       {% for cluster in clusters %}
         <tr>
-          <td><strong>{{ cluster.name }}</strong></td>
+          <td><strong>{{ cluster.name }}</strong>
+            {% if cluster.ovn_image %}<div class="muted small">{{ cluster.ovn_image }}</div>{% endif %}
+          </td>
           <td>{{ cluster.workers }}</td>
           <td><span class="badge {{ cluster.status }}">{{ cluster.status }}</span></td>
           <td>{{ cluster.api_port or '—' }}</td>

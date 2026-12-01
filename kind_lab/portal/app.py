@@ -82,6 +82,12 @@ def init_db() -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS clusters_expires_at ON clusters(expires_at)"
         )
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(clusters)").fetchall()
+        }
+        if "ovn_image" not in columns:
+            conn.execute("ALTER TABLE clusters ADD COLUMN ovn_image TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS portal_stats (
@@ -185,8 +191,13 @@ def _create_task(row_id: int) -> None:
     status, payload = agent_request(
         "POST",
         "/clusters",
-        {"name": row["name"], "workers": row["workers"], "image": row["image"]},
-        timeout=1200,
+        {
+            "name": row["name"],
+            "workers": row["workers"],
+            "image": row["image"],
+            "ovn_image": row["ovn_image"] or "",
+        },
+        timeout=3600,
     )
     with closing(db()) as conn, conn:
         if 200 <= status < 300:
@@ -374,6 +385,7 @@ def create_cluster_form():
             request.form.get("ttl_hours", "24"), MAX_TTL_HOURS
         )
         image = common.validate_image(request.form.get("image"))
+        ovn_image = common.validate_ovn_image(request.form.get("ovn_image"))
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("index"))
@@ -413,9 +425,16 @@ def create_cluster_form():
     with closing(db()) as conn, conn:
         cursor = conn.execute(
             "INSERT INTO clusters "
-            "(name, workers, image, status, created_at, expires_at) "
-            "VALUES (?, ?, ?, 'creating', ?, ?)",
-            (name, workers, image, common.utc_now(), common.utc_after(ttl_hours)),
+            "(name, workers, image, ovn_image, status, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, 'creating', ?, ?)",
+            (
+                name,
+                workers,
+                image,
+                ovn_image,
+                common.utc_now(),
+                common.utc_after(ttl_hours),
+            ),
         )
         row_id = cursor.lastrowid
     EXECUTOR.submit(_create_task, row_id)

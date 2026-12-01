@@ -23,10 +23,13 @@ import common  # noqa: E402
 
 ROOT = Path(os.environ.get("KIND_LAB_ROOT", "/kvm/kind-lab"))
 CLUSTER_ROOT = ROOT / "clusters"
+CACHE_ROOT = ROOT / "cache"
 TOKEN_FILE = Path(os.environ.get("AGENT_TOKEN_FILE", str(ROOT / "config" / "agent.token")))
 KIND_BIN = os.environ.get("KIND_BIN", "/usr/bin/kind")
 KUBECTL_BIN = os.environ.get("KUBECTL_BIN", "/usr/local/bin/kubectl")
 OC_BIN = os.environ.get("OC_BIN", "/usr/local/bin/oc")
+GIT_BIN = os.environ.get("GIT_BIN", "/usr/bin/git")
+BASH_BIN = os.environ.get("BASH_BIN", "/usr/bin/bash")
 BIND = os.environ.get("AGENT_BIND", "127.0.0.1")
 PORT = int(os.environ.get("AGENT_PORT", "19090"))
 PREFIX = "lab-"
@@ -35,6 +38,12 @@ MAX_CLUSTER_WORKERS = int(os.environ.get("MAX_CLUSTER_WORKERS", "5"))
 DEFAULT_IMAGE = os.environ.get("DEFAULT_NODE_IMAGE", common.DEFAULT_IMAGE)
 API_PORT_BASE = int(os.environ.get("API_PORT_BASE", "31000"))
 API_PORT_SPAN = int(os.environ.get("API_PORT_SPAN", "100"))
+OVN_REPO_URL = os.environ.get(
+    "OVN_REPO_URL", "https://github.com/ovn-kubernetes/ovn-kubernetes.git"
+)
+OVN_REPO_BRANCH = os.environ.get("OVN_REPO_BRANCH", "master")
+OVN_REPO_DIR = CACHE_ROOT / "ovn-kubernetes"
+OVN_DEPLOY_TIMEOUT = int(os.environ.get("OVN_DEPLOY_TIMEOUT", "1800"))
 MUTATION_LOCK = threading.Lock()
 
 
@@ -58,8 +67,17 @@ def _run_capture(args: list[str], timeout: int = 60) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def _run_logged(args: list[str], log_path: Path, timeout: int = 900) -> int:
+def _run_logged(
+    args: list[str],
+    log_path: Path,
+    timeout: int = 900,
+    env_extra: dict[str, str] | None = None,
+    cwd: Path | None = None,
+) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    env = _env()
+    if env_extra:
+        env.update(env_extra)
     with log_path.open("a", encoding="utf-8") as log:
         log.write(f"\n$ {' '.join(args)}\n")
         log.flush()
@@ -68,7 +86,8 @@ def _run_logged(args: list[str], log_path: Path, timeout: int = 900) -> int:
             stdout=log,
             stderr=subprocess.STDOUT,
             text=True,
-            env=_env(),
+            env=env,
+            cwd=str(cwd) if cwd else None,
             timeout=timeout,
         )
     return proc.returncode
@@ -85,17 +104,18 @@ def _kind_clusters() -> list[str]:
     ]
 
 
-def _validate_create(payload: dict, existing: list[str]) -> tuple[str, int, str]:
+def _validate_create(payload: dict, existing: list[str]) -> tuple[str, int, str, str]:
     name = common.validate_name(str(payload.get("name", "")))
     workers = common.validate_workers(payload.get("workers", 0))
     if workers > MAX_CLUSTER_WORKERS:
         raise ValueError(f"workers must be between 0 and {MAX_CLUSTER_WORKERS}")
     image = common.validate_image(payload.get("image") or DEFAULT_IMAGE)
+    ovn_image = common.validate_ovn_image(payload.get("ovn_image"))
     if PREFIX + name in existing:
         raise FileExistsError(f"cluster {name} already exists")
     if len(existing) >= MAX_CLUSTERS:
         raise RuntimeError(f"cluster limit reached ({MAX_CLUSTERS})")
-    return name, workers, image
+    return name, workers, image, ovn_image
 
 
 def _api_port(name: str) -> int:
@@ -140,10 +160,115 @@ def _kind_config(workers: int, api_port: int) -> str:
     )
 
 
+def _ensure_ovn_repo() -> tuple[Path, str]:
+    """Clone or refresh the public ovn-kubernetes checkout used for deploys."""
+    CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+    log_path = CACHE_ROOT / "ovn-repo.log"
+    if not (OVN_REPO_DIR / ".git").is_dir():
+        if OVN_REPO_DIR.exists():
+            shutil.rmtree(OVN_REPO_DIR, ignore_errors=True)
+        rc = _run_logged(
+            [
+                GIT_BIN,
+                "clone",
+                "--depth",
+                "1",
+                "--branch",
+                OVN_REPO_BRANCH,
+                OVN_REPO_URL,
+                str(OVN_REPO_DIR),
+            ],
+            log_path,
+            timeout=600,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"ovn-kubernetes clone failed (exit {rc}); see {log_path}"
+            )
+    else:
+        rc = _run_logged(
+            [
+                GIT_BIN,
+                "-C",
+                str(OVN_REPO_DIR),
+                "fetch",
+                "--depth",
+                "1",
+                "origin",
+                OVN_REPO_BRANCH,
+            ],
+            log_path,
+            timeout=600,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"ovn-kubernetes fetch failed (exit {rc}); see {log_path}"
+            )
+        rc = _run_logged(
+            [GIT_BIN, "-C", str(OVN_REPO_DIR), "reset", "--hard", "FETCH_HEAD"],
+            log_path,
+            timeout=120,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"ovn-kubernetes checkout failed (exit {rc}); see {log_path}"
+            )
+
+    rc, out, err = _run_capture(
+        [GIT_BIN, "-C", str(OVN_REPO_DIR), "rev-parse", "HEAD"], timeout=30
+    )
+    if rc != 0:
+        raise RuntimeError(
+            (err or out).strip() or "cannot read ovn-kubernetes revision"
+        )
+    return OVN_REPO_DIR, out.strip()
+
+
+def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
+    """Deploy ovn-kubernetes into an existing kind cluster with the given image."""
+    repo, repo_sha = _ensure_ovn_repo()
+    script = repo / "contrib" / "kind.sh"
+    if not script.is_file():
+        raise RuntimeError(f"deploy script missing: {script}")
+    kubeconfig = cluster_dir / "kubeconfig.yaml"
+    if not kubeconfig.is_file():
+        raise FileNotFoundError(f"kubeconfig missing for cluster {name}")
+
+    rc = _run_logged(
+        [
+            BASH_BIN,
+            str(script),
+            "--deploy",
+            "-ov",
+            ovn_image,
+            "-cn",
+            PREFIX + name,
+            "-kc",
+            str(kubeconfig),
+        ],
+        cluster_dir / "deploy.log",
+        timeout=OVN_DEPLOY_TIMEOUT,
+        env_extra={
+            "KUBECONFIG": str(kubeconfig),
+            "KIND_CLUSTER_NAME": PREFIX + name,
+        },
+        cwd=repo,
+    )
+    if rc != 0:
+        raise RuntimeError(
+            f"ovn-kubernetes deploy failed (exit {rc}); see {cluster_dir / 'deploy.log'}"
+        )
+    return {
+        "image": ovn_image,
+        "repo_sha": repo_sha,
+        "deployed_at": common.utc_now(),
+    }
+
+
 def create_cluster(payload: dict) -> dict:
     with MUTATION_LOCK:
         existing = _kind_clusters()
-        name, workers, image = _validate_create(payload, existing)
+        name, workers, image, ovn_image = _validate_create(payload, existing)
         cluster_dir = CLUSTER_ROOT / name
         if cluster_dir.exists():
             raise FileExistsError(f"cluster directory already exists: {cluster_dir}")
@@ -156,6 +281,7 @@ def create_cluster(payload: dict) -> dict:
             "name": name,
             "workers": workers,
             "image": image,
+            "ovn_image": ovn_image,
             "api_port": api_port,
             "created_at": common.utc_now(),
         }
@@ -185,6 +311,12 @@ def create_cluster(payload: dict) -> dict:
         if rc != 0:
             raise RuntimeError(
                 f"kind create failed (exit {rc}); see {cluster_dir / 'create.log'}"
+            )
+
+        if ovn_image:
+            meta["ovn"] = deploy_ovn(name, ovn_image, cluster_dir)
+            (cluster_dir / "meta.json").write_text(
+                json.dumps(meta, indent=2) + "\n", encoding="utf-8"
             )
         return meta
 
@@ -230,7 +362,7 @@ def get_kubeconfig(name: str) -> str:
 def get_logs(name: str, lines: int) -> str:
     name = common.validate_name(name)
     cluster_dir = CLUSTER_ROOT / name
-    for filename in ("create.log", "delete.log"):
+    for filename in ("create.log", "deploy.log", "delete.log"):
         path = cluster_dir / filename
         if path.exists():
             content = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -289,12 +421,23 @@ def health() -> dict:
         clusters = len(_kind_clusters())
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
+
+    ovn_repo = None
+    if (OVN_REPO_DIR / ".git").is_dir():
+        rc, out, _ = _run_capture(
+            [GIT_BIN, "-C", str(OVN_REPO_DIR), "rev-parse", "--short", "HEAD"],
+            timeout=10,
+        )
+        if rc == 0:
+            ovn_repo = out.strip()
+
     return {
         "ok": kind_rc == 0 and podman_rc == 0,
         "kind": (kind_out or kind_err).strip(),
         "podman": (podman_out or podman_err).strip(),
         "storage_conf": str(ROOT / "config" / "storage.conf"),
         "clusters": clusters,
+        "ovn_repo": ovn_repo,
     }
 
 
