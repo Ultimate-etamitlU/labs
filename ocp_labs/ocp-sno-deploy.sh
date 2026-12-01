@@ -384,7 +384,7 @@ log ""
 # =============================================================================
 log "=== Step 4: Update DNS + HAProxy ==="
 
-$SSH_CMD "/root/labs/sno-infra-update.sh add ${CLUSTER_NAME} ${NODE_IP} ${BASE_DOMAIN} ${HAPROXY_MODE}" 2>&1 | \
+$SSH_CMD "/root/labs/ocp_labs/sno-infra-update.sh add ${CLUSTER_NAME} ${NODE_IP} ${BASE_DOMAIN} ${HAPROXY_MODE}" 2>&1 | \
     while read -r line; do log "  [remote] $line"; done
 log ""
 

@@ -329,7 +329,7 @@ log "  Created and enabled sno-infra.service"
 # --- Phase 11: Copy helper script ---
 log ""
 log "=== Phase 11: Helper scripts ==="
-SCRIPT_DIR="/root/labs"
+SCRIPT_DIR="/root/labs/ocp_labs"
 mkdir -p "$SCRIPT_DIR"
 if [ -f "sno-infra-update.sh" ]; then
     cp sno-infra-update.sh "${SCRIPT_DIR}/sno-infra-update.sh"

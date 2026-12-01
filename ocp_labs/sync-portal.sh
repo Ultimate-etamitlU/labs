@@ -6,7 +6,7 @@
 set -euo pipefail
 
 REPO_DIR="/root/labs"
-DB_PATH="/root/labs/labportal/labportal.db"
+DB_PATH="/root/labs/ocp_labs/labportal/labportal.db"
 PENDING_RESTART="/var/lib/labportal-sync.pending"
 LOG_TAG="sync-portal"
 
@@ -42,7 +42,7 @@ fi
 PORTAL_CHANGED=false
 while IFS= read -r f; do
     case "$f" in
-        labportal/*|cluster-infra-setup.sh|ocp-upi-deploy.sh|ocp-ipi-deploy.sh|ocp-sno-deploy.sh)
+        ocp_labs/labportal/*|ocp_labs/cluster-infra-setup.sh|ocp_labs/ocp-upi-deploy.sh|ocp_labs/ocp-ipi-deploy.sh|ocp_labs/ocp-sno-deploy.sh)
             PORTAL_CHANGED=true
             break
             ;;

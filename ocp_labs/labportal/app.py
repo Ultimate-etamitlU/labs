@@ -2715,7 +2715,7 @@ def _delete_cluster_internal(cluster_name, cluster_vms):
 
             try:
                 node_ip = config.SNO_SLOTS.get(cluster_name, {}).get("ip", "")
-                subprocess.run(ssh_base + [f"/root/labs/sno-infra-update.sh remove {cluster_name} {node_ip} {domain}"],
+                subprocess.run(ssh_base + [f"/root/labs/ocp_labs/sno-infra-update.sh remove {cluster_name} {node_ip} {domain}"],
                                capture_output=True, timeout=15)
             except Exception as e:
                 errors.append(f"Remote infra cleanup: {e}")
@@ -2848,7 +2848,7 @@ def _delete_cluster_internal(cluster_name, cluster_vms):
                 errors.append(f"cleanup {cluster_dir}: {e}")
 
     _write_reservation_file()
-    subprocess.Popen(["/root/labs/update-motd.sh"],
+    subprocess.Popen(["/root/labs/ocp_labs/update-motd.sh"],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return errors
 
