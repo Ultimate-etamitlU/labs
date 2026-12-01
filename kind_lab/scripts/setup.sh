@@ -67,9 +67,11 @@ chmod 400 "$ROOT/data/agent.token"
 # attaches it to the kind network and configures containerd on each node.
 if ! CONTAINERS_STORAGE_CONF="$ROOT/config/storage.conf" \
   podman container exists kind-lab-registry 2>/dev/null; then
+  mkdir -p "$ROOT/registry"
   CONTAINERS_STORAGE_CONF="$ROOT/config/storage.conf" podman run -d \
-    --restart=always -p 127.0.0.1:5000:5000 --name kind-lab-registry \
-    docker.io/library/registry:2 >/dev/null
+    --restart=always -p 127.0.0.1:5000:5000 \
+    -v "$ROOT/registry:/var/lib/registry:Z" \
+    --name kind-lab-registry docker.io/library/registry:2 >/dev/null
 fi
 
 install -m 0644 "$SRC/systemd/kind-lab-agent.service" /etc/systemd/system/kind-lab-agent.service

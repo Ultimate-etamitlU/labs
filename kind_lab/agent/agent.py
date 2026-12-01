@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -391,7 +392,19 @@ def _kind_nodes(name: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def _registry_reachable() -> bool:
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{REGISTRY_PORT}/v2/", timeout=5
+        ) as resp:
+            return resp.status in (200, 401)
+    except OSError:
+        return False
+
+
 def _run_registry(log: Path) -> int:
+    data_dir = ROOT / "registry"
+    data_dir.mkdir(parents=True, exist_ok=True)
     return _run_logged(
         [
             PODMAN_BIN,
@@ -400,6 +413,8 @@ def _run_registry(log: Path) -> int:
             "--restart=always",
             "-p",
             f"127.0.0.1:{REGISTRY_PORT}:5000",
+            "-v",
+            f"{data_dir}:/var/lib/registry:Z",
             "--name",
             REGISTRY_NAME,
             REGISTRY_IMAGE,
@@ -419,15 +434,18 @@ def _ensure_registry(name: str, cluster_dir: Path) -> None:
         rc = _run_registry(log)
         if rc != 0:
             raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
-    elif out.strip() != "true":
+    elif out.strip() != "true" or not _registry_reachable():
+        # Container metadata can outlive its runtime state (for example after a
+        # storage runroot wipe), and a "running" container may still have a dead
+        # conmon/port mapping. Recreate it instead of failing.
+        if out.strip() == "true":
+            _run_capture([PODMAN_BIN, "rm", "-f", REGISTRY_NAME], timeout=120)
         rc = _run_logged([PODMAN_BIN, "start", REGISTRY_NAME], log, timeout=120)
         if rc != 0:
-            # The container metadata can outlive its runtime state (for example
-            # after a storage runroot wipe); recreate it instead of failing.
             _run_capture([PODMAN_BIN, "rm", "-f", REGISTRY_NAME], timeout=120)
             rc = _run_registry(log)
-            if rc != 0:
-                raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
+        if rc != 0:
+            raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
 
     rc, out, _ = _run_capture(
         [
