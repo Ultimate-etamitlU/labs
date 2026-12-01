@@ -13,7 +13,16 @@ if [[ ! -f "$SRC/Containerfile" ]]; then
   exit 1
 fi
 
-mkdir -p "$ROOT"/{storage,data,config,clusters}
+mkdir -p "$ROOT"/{storage,data,config,clusters,cache}
+
+missing=()
+for bin in git helm skopeo kind podman kubectl; do
+  command -v "$bin" >/dev/null 2>&1 || missing+=("$bin")
+done
+if [[ ${#missing[@]} -gt 0 ]]; then
+  echo "WARN: missing tools for ovn-kubernetes deploys: ${missing[*]}" >&2
+  echo "      vanilla clusters still work; install these before using the ovn image field." >&2
+fi
 
 cat > "$ROOT/config/storage.conf" <<EOF
 [storage]

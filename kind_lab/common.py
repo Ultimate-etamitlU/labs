@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])?$")
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$")
 DEFAULT_IMAGE = "kindest/node:v1.34.0"
+OVN_IMAGE_RE = re.compile(
+    r"^[a-z0-9][a-z0-9._/-]{0,199}(?::[A-Za-z0-9._-]{1,128})?"
+    r"(?:@sha256:[a-f0-9]{64})?$"
+)
+DEFAULT_OVN_IMAGE_REGISTRIES = (
+    "docker.io",
+    "gcr.io",
+    "ghcr.io",
+    "public.ecr.aws",
+    "quay.io",
+    "registry.k8s.io",
+)
 
 
 def validate_name(value: str) -> str:
@@ -48,6 +61,32 @@ def validate_image(value: str | None) -> str:
     image = (value or DEFAULT_IMAGE).strip()
     if not IMAGE_RE.fullmatch(image):
         raise ValueError("image must be a valid container image reference")
+    return image
+
+
+def ovn_image_registries() -> tuple[str, ...]:
+    """Allowed registries for ovn-kubernetes images (comma list env override)."""
+    raw = os.environ.get("OVN_IMAGE_REGISTRIES", "")
+    if not raw.strip():
+        return DEFAULT_OVN_IMAGE_REGISTRIES
+    return tuple(part.strip().lower() for part in raw.split(",") if part.strip())
+
+
+def validate_ovn_image(value: str | None) -> str:
+    """Validate an optional ovn-kubernetes image reference to deploy."""
+    image = (value or "").strip()
+    if not image:
+        return ""
+    if not OVN_IMAGE_RE.fullmatch(image):
+        raise ValueError("ovn image must be a valid container image reference")
+    if "/" in image:
+        first = image.split("/", 1)[0]
+        if "." in first or ":" in first:
+            allowed = ovn_image_registries()
+            if first.lower() not in allowed:
+                raise ValueError(
+                    "ovn image registry must be one of: " + ", ".join(allowed)
+                )
     return image
 
 

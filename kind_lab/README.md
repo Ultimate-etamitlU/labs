@@ -68,6 +68,26 @@ The portal token is in `/kvm/kind-lab/config/portal.env`.
 
 The kubeconfig is rewritten to use the host's public address and `tls-server-name: localhost`, because kind's API server certificate is issued for localhost/127.0.0.1. Set `PUBLIC_HOST` in `/kvm/kind-lab/config/portal.env` if the detected address is wrong, then restart the portal.
 
+### Deploying OVN-Kubernetes from an image
+
+The create form has an optional **OVN-Kubernetes image** field. When set, the
+agent creates the kind cluster, then runs the upstream `contrib/kind.sh
+--deploy` from a cached public checkout to install OVN-Kubernetes with that
+image. The image must be publicly pullable — the host stores no registry
+credentials.
+
+- First deploy clones `https://github.com/ovn-kubernetes/ovn-kubernetes` into
+  `/kvm/kind-lab/cache/ovn-kubernetes` and records the commit in the cluster's
+  `meta.json`.
+- Deploy output goes to `/kvm/kind-lab/clusters/<name>/deploy.log` and is shown
+  in the portal's Logs view.
+- Allowed registries default to `quay.io`, `ghcr.io`, `docker.io`,
+  `registry.k8s.io`, `gcr.io`, and `public.ecr.aws`. Override with the
+  `OVN_IMAGE_REGISTRIES` environment variable (comma-separated, agent service).
+- Build requires `git`, `helm`, `skopeo`, and `kubectl` on the host. Missing
+  tools only block the deploy step; clusters without an image field still work.
+- Deploy timeout: `OVN_DEPLOY_TIMEOUT` (seconds, default 1800).
+
 ## Limits and defaults
 
 | Setting | Default | Where |
