@@ -13,7 +13,7 @@ if [[ ! -f "$SRC/Containerfile" ]]; then
   exit 1
 fi
 
-mkdir -p "$ROOT"/{storage,data,config,clusters,cache}
+mkdir -p "$ROOT"/{storage,data,config,clusters,cache,tmp}
 
 missing=()
 for bin in git helm skopeo kind podman kubectl; do
