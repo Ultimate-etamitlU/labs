@@ -29,6 +29,8 @@ The web container never receives the Podman socket. Only the localhost agent run
 ├── labs/         # git clone of the public labs repo
 ├── src -> labs/kind_lab  # symlink used by the systemd units
 ├── cache/        # cached public ovn-kubernetes checkout for deploys
+├── builds/       # per-cluster patch worktrees
+├── tmp/          # build scratch (kept off the small root filesystem)
 ├── storage/      # isolated Podman graphroot for kind node images
 ├── data/         # portal SQLite DB, kubeconfig staging
 ├── config/       # storage.conf, portal.env, agent.token

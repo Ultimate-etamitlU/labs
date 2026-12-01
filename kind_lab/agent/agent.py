@@ -66,6 +66,14 @@ def _env() -> dict[str, str]:
     # .kube/cache into the working directory (the helm chart) and breaks
     # deploys with oversized release secrets.
     env["HOME"] = os.environ.get("HOME") or "/root"
+    # Image builds need several GB of scratch space; the root filesystem is
+    # small, so keep temp files on the kind-lab volume.
+    tmp_dir = Path(os.environ.get("KIND_LAB_TMP", str(ROOT / "tmp")))
+    try:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        env["TMPDIR"] = str(tmp_dir)
+    except OSError:
+        pass
     return env
 
 
