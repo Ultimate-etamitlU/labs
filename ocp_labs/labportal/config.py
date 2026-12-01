@@ -23,13 +23,13 @@ CONSOLE_ACTIVATION_DIR = os.environ.get(
 )
 
 # Deploy script paths — host-level config, not portal-level
-DEPLOY_SCRIPT = os.environ.get("LABPORTAL_DEPLOY_SCRIPT", "/root/labs/ocp-upi-deploy.sh")
+DEPLOY_SCRIPT = os.environ.get("LABPORTAL_DEPLOY_SCRIPT", "/root/labs/ocp_labs/ocp-upi-deploy.sh")
 
 # Install types — resource costs and deploy scripts per installation method
 INSTALL_TYPES = {
     "upi": {
         "label": "UPI (User Provisioned)",
-        "script": os.environ.get("LABPORTAL_UPI_SCRIPT", "/root/labs/ocp-upi-deploy.sh"),
+        "script": os.environ.get("LABPORTAL_UPI_SCRIPT", "/root/labs/ocp_labs/ocp-upi-deploy.sh"),
         # Peak install footprint includes the temporary 4-vCPU/16G bootstrap:
         # 4 + (3×4) + (2×2) vCPUs and 16 + (3×16) + (2×8)G RAM.
         "vcpus": 20,
@@ -38,7 +38,7 @@ INSTALL_TYPES = {
     },
     "ipi": {
         "label": "IPI (Installer Provisioned)",
-        "script": os.environ.get("LABPORTAL_IPI_SCRIPT", "/root/labs/ocp-ipi-deploy.sh"),
+        "script": os.environ.get("LABPORTAL_IPI_SCRIPT", "/root/labs/ocp_labs/ocp-ipi-deploy.sh"),
         # IPI has the same documented node minimums; include its temporary
         # bootstrap VM in the peak resource reservation.
         "vcpus": 20,
@@ -48,7 +48,7 @@ INSTALL_TYPES = {
     },
     "sno": {
         "label": "SNO (Single Node)",
-        "script": os.environ.get("LABPORTAL_SNO_SCRIPT", "/root/labs/ocp-sno-deploy.sh"),
+        "script": os.environ.get("LABPORTAL_SNO_SCRIPT", "/root/labs/ocp_labs/ocp-sno-deploy.sh"),
         "vcpus": 8,
         "ram_gb": 32,
         "requires_slot": False,

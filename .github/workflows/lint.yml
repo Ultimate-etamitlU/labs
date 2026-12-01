@@ -33,4 +33,4 @@ jobs:
         with:
           python-version: '3.12'
       - name: Check Python syntax
-        run: python -m py_compile labportal/app.py && python -m py_compile labportal/db.py && python -m py_compile labportal/config.py
+        run: python -m py_compile ocp_labs/labportal/app.py && python -m py_compile ocp_labs/labportal/db.py && python -m py_compile ocp_labs/labportal/config.py

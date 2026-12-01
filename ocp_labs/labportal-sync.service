@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=root
-ExecStart=/root/labs/sync-portal.sh
+ExecStart=/root/labs/ocp_labs/sync-portal.sh
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=sync-portal

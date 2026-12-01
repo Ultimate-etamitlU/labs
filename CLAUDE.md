@@ -6,17 +6,25 @@ This repo contains automation for deploying and managing OpenShift 4.x clusters 
 
 ```
 labs/
-├── ocp-upi-deploy.sh         # UPI cluster deployment (fixed slots)
-├── ocp-ipi-deploy.sh         # IPI baremetal deployment (dynamic slots)
-├── cluster-infra-setup.sh    # One-time DNS + HAProxy setup
-├── csr-approver.sh           # Auto-approve CSRs (systemd template)
-├── update-motd.sh            # Dynamic SSH MOTD with cluster info
-├── labportal/                # Flask + SocketIO web portal
-│   ├── app.py                # Routes, auth, terminal, lifecycle
-│   ├── config.py             # Site config (DB-backed + env vars)
-│   ├── db.py                 # SQLite schema
-│   ├── static/style.css      # PatternFly 5 dark theme
-│   └── templates/            # Jinja2 templates
+├── ocp_labs/
+│   ├── ocp-upi-deploy.sh     # UPI cluster deployment (fixed slots)
+│   ├── ocp-ipi-deploy.sh     # IPI baremetal deployment (dynamic slots)
+│   ├── cluster-infra-setup.sh # One-time DNS + HAProxy setup
+│   ├── csr-approver.sh       # Auto-approve CSRs (systemd template)
+│   ├── update-motd.sh        # Dynamic SSH MOTD with cluster info
+│   ├── sync-portal.sh        # Nightly repo sync + conditional restart
+│   └── labportal/            # Flask + SocketIO web portal
+│       ├── app.py            # Routes, auth, terminal, lifecycle
+│       ├── config.py         # Site config (DB-backed + env vars)
+│       ├── db.py             # SQLite schema
+│       ├── static/style.css  # PatternFly 5 dark theme
+│       └── templates/        # Jinja2 templates
+├── kind_lab/                 # Self-service kind cluster portal
+│   ├── agent/agent.py        # Root-owned localhost provisioner (127.0.0.1:19090)
+│   ├── portal/app.py         # Flask dashboard (:8080, token login)
+│   ├── common.py             # Shared validation / kubeconfig helpers
+│   ├── scripts/setup.sh      # Host setup (storage, services, firewall)
+│   └── systemd/              # Agent unit + portal Quadlet
 └── README.md
 ```
 
@@ -71,9 +79,9 @@ Never copy binaries into running containers — it doesn't work (Go version mism
 |----------|---------|---------|
 | `LABPORTAL_SECRET_KEY` | *(required in prod)* | Flask session secret |
 | `LABPORTAL_CORS_ORIGINS` | auto-detect | Allowed CORS origins |
-| `LABPORTAL_DB` | `labportal/labportal.db` | SQLite database path |
-| `LABPORTAL_UPI_SCRIPT` | `/root/labs/ocp-upi-deploy.sh` | UPI deploy script |
-| `LABPORTAL_IPI_SCRIPT` | `/root/labs/ocp-ipi-deploy.sh` | IPI deploy script |
+| `LABPORTAL_DB` | `ocp_labs/labportal/labportal.db` | SQLite database path |
+| `LABPORTAL_UPI_SCRIPT` | `/root/labs/ocp_labs/ocp-upi-deploy.sh` | UPI deploy script |
+| `LABPORTAL_IPI_SCRIPT` | `/root/labs/ocp_labs/ocp-ipi-deploy.sh` | IPI deploy script |
 | `CLUSTERS_DIR` | `/kvm/clusters` | Cluster artifacts directory |
 
 ## Code Conventions

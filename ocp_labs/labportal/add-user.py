@@ -6,7 +6,7 @@ import sqlite3
 import subprocess
 import sys
 
-DB = os.environ.get("LABPORTAL_DB", "/root/labs/labportal/labportal.db")
+DB = os.environ.get("LABPORTAL_DB", "/root/labs/ocp_labs/labportal/labportal.db")
 
 
 def hash_password(password):

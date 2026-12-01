@@ -96,35 +96,34 @@ sequenceDiagram
 
 ```
 labs/
-├── ocp-upi-deploy.sh         # Automated OCP UPI deployment script
-├── ocp-ipi-deploy.sh         # Automated OCP IPI baremetal deployment script
-├── ocp-sno-deploy.sh         # Automated SNO deployment on remote peer systems
-├── cluster-infra-setup.sh    # One-time DNS + HAProxy infrastructure setup
-├── peer.sh                   # One-time setup for SNO infrastructure on a peer system
-├── sno-infra-update.sh       # Add/remove SNO DNS + HAProxy records (runs on peer)
-├── csr-approver.sh           # Auto-approve CSRs until cluster ready (systemd template)
-├── update-motd.sh            # Dynamic SSH MOTD — shows active clusters + credentials
-├── labportal/
-│   ├── app.py                # Flask + SocketIO app (routes, auth, terminal, lifecycle)
-│   ├── config.py             # Configuration (install types, cluster slots, env vars)
-│   ├── db.py                 # SQLite schema (users, deployments, reservations, extensions)
-│   ├── add-user.py           # CLI script to create/update portal users and Linux accounts
-│   ├── requirements.txt      # Python dependencies (flask, flask-socketio)
-│   ├── labportal.service     # systemd unit file for production deployment
-│   ├── static/
-│   │   └── style.css         # PatternFly 5 dark theme overrides
-│   └── templates/
-│       ├── base.html          # Layout with navbar and branding
-│       ├── index.html         # Public homepage with live resource status
-│       ├── user_login.html    # Unified login (users + admins)
-│       ├── user_dashboard.html # Deploy/manage clusters, terminal access
-│       ├── terminal.html      # Web terminal (xterm.js + SocketIO)
-│       ├── cluster_logs.html  # Live deployment log viewer
-│       ├── activity_log.html  # Admin activity log with filtering
-│       ├── admin.html         # Admin panel (users, extensions, maintenance)
-│       ├── setup.html         # First-run setup wizard
-│       ├── forgot_password.html # Password reset request
-│       └── reset_password.html  # Password reset form
+├── ocp_labs/
+│   ├── ocp-upi-deploy.sh        # Automated OCP UPI deployment script
+│   ├── ocp-ipi-deploy.sh        # Automated OCP IPI baremetal deployment script
+│   ├── ocp-sno-deploy.sh        # Automated SNO deployment on remote peer systems
+│   ├── cluster-infra-setup.sh   # One-time DNS + HAProxy infrastructure setup
+│   ├── peer.sh                  # One-time setup for SNO infrastructure on a peer system
+│   ├── sno-infra-update.sh      # Add/remove SNO DNS + HAProxy records (runs on peer)
+│   ├── csr-approver.sh          # Auto-approve CSRs until cluster ready (systemd template)
+│   ├── update-motd.sh           # Dynamic SSH MOTD — shows active clusters + credentials
+│   ├── sync-portal.sh           # Nightly repo sync + conditional portal restart
+│   ├── labportal-sync.service   # systemd unit for the nightly sync
+│   ├── labportal-sync.timer     # systemd timer for the nightly sync
+│   └── labportal/
+│       ├── app.py               # Flask + SocketIO app (routes, auth, terminal, lifecycle)
+│       ├── config.py            # Configuration (install types, cluster slots, env vars)
+│       ├── db.py                # SQLite schema (users, deployments, reservations, extensions)
+│       ├── add-user.py          # CLI script to create/update portal users and Linux accounts
+│       ├── requirements.txt     # Python dependencies (flask, flask-socketio)
+│       ├── labportal.service    # systemd unit file for production deployment
+│       ├── static/
+│       │   └── style.css        # PatternFly 5 dark theme overrides
+│       └── templates/           # Jinja2 templates for the OCP portal
+├── kind_lab/                    # Self-service kind cluster portal
+│   ├── agent/agent.py           # Root-owned localhost provisioner (127.0.0.1:19090)
+│   ├── portal/app.py            # Flask dashboard (:8080, token login)
+│   ├── common.py                # Shared validation / kubeconfig helpers
+│   ├── scripts/setup.sh         # Host setup (storage, services, firewall)
+│   └── systemd/                 # Agent unit + portal Quadlet
 └── README.md
 ```
 
@@ -239,7 +238,7 @@ bootstrap Ironic services, and VBMC reachability:
 | coreos-installer | RHCOS ISO customization (UPI) | `dnf install -y coreos-installer` |
 | VirtualBMC | IPMI simulation for IPI | `pip install virtualbmc` |
 | ipmitool | VBMC verification | `dnf install -y ipmitool` |
-| Python 3 + Flask + SocketIO | Web portal + terminal | `pip install -r labportal/requirements.txt` |
+| Python 3 + Flask + SocketIO | Web portal + terminal | `pip install -r ocp_labs/labportal/requirements.txt` |
 | Apache httpd + mod_proxy_wstunnel | Reverse proxy (HTTP + WebSocket) | `dnf install -y httpd mod_proxy_html` |
 
 **Additionally required:**
@@ -267,8 +266,8 @@ systemctl enable --now vbmcd
 
 ```bash
 # Set up DNS zones and HAProxy config for all cluster slots
-chmod +x cluster-infra-setup.sh
-sudo ./cluster-infra-setup.sh
+chmod +x ocp_labs/cluster-infra-setup.sh
+sudo ./ocp_labs/cluster-infra-setup.sh
 ```
 
 The script will:
@@ -283,7 +282,7 @@ The script will:
 ### 2. Portal
 
 ```bash
-cd labportal
+cd ocp_labs/labportal
 pip install -r requirements.txt
 
 # Run directly (development)
@@ -298,7 +297,7 @@ sudo systemctl enable --now labportal
 
 ### 3. BigB Web Console Forwarding
 
-`cluster-infra-setup.sh` creates one HTTPS listener and reverse proxy for each
+`ocp_labs/cluster-infra-setup.sh` creates one HTTPS listener and reverse proxy for each
 configured UPI slot and each fixed IPI slot. With the default three UPI slots,
 the mapping is:
 
@@ -315,7 +314,7 @@ IPI ports follow the configured UPI slots, so their numbers move if the UPI
 slot count changes. IPI console requests use the cluster's `*.apps` DNS record
 and Ingress VIP.
 
-After updating the portal files, rerun `cluster-infra-setup.sh` on the lab
+After updating the portal files, rerun `ocp_labs/cluster-infra-setup.sh` on the lab
 host to generate and reload the IPI listeners and Apache proxy entries.
 
 The portal shows a grey **Enable Console** button for each active cluster. The
@@ -380,10 +379,10 @@ All settings via environment variables (or defaults in `config.py`):
 | `LABPORTAL_SECRET_KEY` | *(required in prod)* | Flask session secret — app refuses to start without it unless `FLASK_ENV=development` |
 | `LABPORTAL_CORS_ORIGINS` | `https://lab.example.com` | Allowed CORS origins for SocketIO (comma-separated for multiple) |
 | `LABPORTAL_ADMIN_USER` | `admin` | Admin login username |
-| `LABPORTAL_DB` | `labportal/labportal.db` | SQLite database path |
+| `LABPORTAL_DB` | `ocp_labs/labportal/labportal.db` | SQLite database path |
 | `LABPORTAL_HOSTNAME` | `lab.example.com` | Hostname shown in UI |
-| `LABPORTAL_UPI_SCRIPT` | `/root/labs/ocp-upi-deploy.sh` | Path to UPI deploy script |
-| `LABPORTAL_IPI_SCRIPT` | `/root/labs/ocp-ipi-deploy.sh` | Path to IPI deploy script |
+| `LABPORTAL_UPI_SCRIPT` | `/root/labs/ocp_labs/ocp-upi-deploy.sh` | Path to UPI deploy script |
+| `LABPORTAL_IPI_SCRIPT` | `/root/labs/ocp_labs/ocp-ipi-deploy.sh` | Path to IPI deploy script |
 | `LABPORTAL_ALLOW_SNO` | `false` | Allow new SNO deployments on peer and boss machines (`true`, `yes`, `on`, or `1`) |
 | `LABPORTAL_QUEUE_INTERVAL` | `10` seconds | Scheduler poll interval |
 | `LABPORTAL_IPI_SERIALIZED` | `false` | Temporary migration switch; when true, wait only for a live IPI bootstrap VM |
@@ -448,10 +447,10 @@ review** only for that migration case; it never bypasses admission controls.
 
 ```bash
 # UPI: Deploy OCP 4.20.5 in slot upi1 (IP offset 110)
-sudo ./ocp-upi-deploy.sh 4.20.5 upi1 110
+sudo ./ocp_labs/ocp-upi-deploy.sh 4.20.5 upi1 110
 
 # IPI: Deploy cluster with 3 masters + 2 workers (IP offset 200, slot ipi1)
-sudo ./ocp-ipi-deploy.sh 4.20.5 ipi1 200
+sudo ./ocp_labs/ocp-ipi-deploy.sh 4.20.5 ipi1 200
 ```
 
 ### Delete a Cluster
