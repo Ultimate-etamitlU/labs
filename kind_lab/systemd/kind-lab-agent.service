@@ -1,0 +1,27 @@
+[Unit]
+Description=Kind Lab Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /kvm/kind-lab/src/agent/agent.py
+Environment=PYTHONPATH=/kvm/kind-lab/src
+Environment=KIND_LAB_ROOT=/kvm/kind-lab
+Environment=AGENT_TOKEN_FILE=/kvm/kind-lab/config/agent.token
+Environment=CONTAINERS_STORAGE_CONF=/kvm/kind-lab/config/storage.conf
+Environment=KIND_EXPERIMENTAL_PROVIDER=podman
+Environment=KIND_BIN=/usr/bin/kind
+Environment=AGENT_BIND=127.0.0.1
+Environment=AGENT_PORT=19090
+Environment=MAX_CLUSTERS=3
+Environment=MAX_CLUSTER_WORKERS=5
+Environment=DEFAULT_NODE_IMAGE=kindest/node:v1.34.0
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+RuntimeDirectory=kind-lab
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
