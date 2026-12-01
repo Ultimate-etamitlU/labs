@@ -82,6 +82,42 @@ class PortalAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"quay.io/example/ovn-kubernetes:test", response.data)
 
+    def test_dashboard_shows_deploy_phase_and_provenance(self):
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute(
+                "INSERT INTO clusters "
+                "(name, workers, image, ovn_image, status, created_at, expires_at) "
+                "VALUES ('phase-test', 1, 'kindest/node:v1.34.0', "
+                "'quay.io/example/ovn-kubernetes:test', 'creating', ?, ?)",
+                (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
+            )
+
+        def fake_agent(method, path, payload=None, timeout=30):
+            if path == "/healthz":
+                return 200, {"ok": True}
+            if path == "/clusters":
+                return 200, {
+                    "clusters": [
+                        {
+                            "name": "phase-test",
+                            "phase": "deploying",
+                            "ovn": {
+                                "repo_sha": "abcdef1234567890",
+                                "warning": "pods ready after nonzero exit",
+                            },
+                        }
+                    ]
+                }
+            return 0, {}
+
+        with patch.object(self.app_module, "agent_request", side_effect=fake_agent):
+            response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"deploying", response.data)
+        self.assertIn(b"abcdef1", response.data)
+        self.assertIn(b"pods ready after nonzero exit", response.data)
+
     def test_terminal_requires_login(self):
         response = self.client.get("/clusters/1/terminal")
         self.assertEqual(response.status_code, 302)

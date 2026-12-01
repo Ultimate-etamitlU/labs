@@ -358,13 +358,54 @@ def logout():
     return redirect(url_for("login"))
 
 
+def agent_clusters() -> dict[str, dict]:
+    """Cluster metadata reported by the agent, keyed by name."""
+    status, payload = agent_request("GET", "/clusters", timeout=10)
+    if status != 200 or not isinstance(payload, dict):
+        return {}
+    return {
+        cluster.get("name"): cluster
+        for cluster in payload.get("clusters", [])
+        if isinstance(cluster, dict) and cluster.get("name")
+    }
+
+
+def _cluster_views(agent_meta: dict[str, dict]) -> list[dict]:
+    views: list[dict] = []
+    for row in rows():
+        meta = agent_meta.get(row["name"], {})
+        status = row["status"]
+        if status == "creating":
+            phase = meta.get("phase")
+            if phase in ("creating", "deploying", "running", "failed"):
+                status = "error" if phase == "failed" else phase
+        ovn = meta.get("ovn") or {}
+        repo_sha = ovn.get("repo_sha") or ""
+        views.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "workers": row["workers"],
+                "status": status,
+                "api_port": row["api_port"],
+                "created_at": row["created_at"],
+                "expires_at": row["expires_at"],
+                "error": row["error"],
+                "ovn_image": row["ovn_image"],
+                "ovn_repo": repo_sha[:7],
+                "ovn_warning": ovn.get("warning") or "",
+            }
+        )
+    return views
+
+
 @app.get("/")
 def index():
     health_status, health = agent_health()
     health_ok = health_status == 200 and isinstance(health, dict) and health.get("ok")
     return render_template(
         "index.html",
-        clusters=rows(),
+        clusters=_cluster_views(agent_clusters()),
         total_created=clusters_created(),
         health=health if isinstance(health, dict) else {"error": _error_text(health)},
         health_ok=bool(health_ok),

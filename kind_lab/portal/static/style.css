@@ -149,8 +149,10 @@ tr:last-child td { border-bottom: 0; }
 }
 .badge.running { color: var(--ok); border-color: #1f5f2c; }
 .badge.creating { color: var(--warn); border-color: #6b4b12; }
+.badge.deploying { color: var(--warn); border-color: #6b4b12; }
 .badge.deleting { color: var(--warn); border-color: #6b4b12; }
 .badge.error { color: var(--bad); border-color: #6b2522; }
+.warn-text { color: var(--warn); }
 
 .flash { padding: 0.7rem 0.9rem; border-radius: 8px; margin-bottom: 0.6rem; border: 1px solid var(--line); background: var(--panel-2); }
 .flash.error { color: #ffb4ae; border-color: #6b2522; }
