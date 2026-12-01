@@ -43,6 +43,7 @@
       <select name="source_type" id="source-type">
         <option value="image" selected>Prebuilt image</option>
         <option value="patch">Patch file</option>
+        <option value="git">Git branch / PR</option>
       </select>
     </label>
     <label data-source="image">OVN-Kubernetes image (optional)
@@ -53,6 +54,12 @@
     </label>
     <label data-source="patch">Base commit (optional)
       <input name="base_sha" placeholder="upstream master SHA">
+    </label>
+    <label data-source="git">Git repository URL
+      <input name="git_url" placeholder="https://github.com/you/ovn-kubernetes">
+    </label>
+    <label data-source="git">Branch or PR URL
+      <input name="git_ref" placeholder="fix/branch or https://github.com/o/r/pull/123">
     </label>
     <button type="submit">Create cluster</button>
   </form>
@@ -91,6 +98,7 @@
           <td><strong>{{ cluster.name }}</strong>
             {% if cluster.ovn_image %}<div class="muted small">{{ cluster.ovn_image }}</div>{% endif %}
             {% if cluster.source_type == 'patch' and cluster.patch_sha %}<div class="muted small">patch {{ cluster.patch_sha }}</div>{% endif %}
+            {% if cluster.source_type == 'git' and cluster.git_commit %}<div class="muted small">git {{ cluster.git_commit }}</div>{% endif %}
             {% if cluster.ovn_repo %}<div class="muted small">ovn-k {{ cluster.ovn_repo }}</div>{% endif %}
             {% if cluster.ovn_warning %}<div class="small warn-text">{{ cluster.ovn_warning }}</div>{% endif %}
           </td>

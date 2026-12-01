@@ -90,6 +90,8 @@ def init_db() -> None:
             "patch_name",
             "patch_sha256",
             "base_sha",
+            "git_url",
+            "git_ref",
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE clusters ADD COLUMN {column} TEXT")
@@ -337,6 +339,12 @@ def _source_payload(row) -> dict:
             "patch_sha256": row["patch_sha256"] or "",
             "base_sha": row["base_sha"] or "",
         }
+    if source_type == "git" and row["git_url"]:
+        return {
+            "type": "git",
+            "url": row["git_url"],
+            "ref": row["git_ref"] or "",
+        }
     return {}
 
 
@@ -364,6 +372,7 @@ def _cluster_views(agent_meta: dict[str, dict]) -> list[dict]:
                 "ovn_image": row["ovn_image"],
                 "source_type": row["source_type"] or "",
                 "patch_sha": (row["patch_sha256"] or "")[:12],
+                "git_commit": ((meta.get("source") or {}).get("commit") or "")[:8],
                 "ovn_repo": repo_sha[:7],
                 "ovn_warning": ovn.get("warning") or "",
             }
@@ -405,8 +414,18 @@ def create_cluster_form():
         patch_name = ""
         patch_sha256 = ""
         base_sha = ""
+        git_url = ""
+        git_ref = ""
         if source_type == "image":
             ovn_image = common.validate_ovn_image(request.form.get("ovn_image"))
+        elif source_type == "git":
+            ref_input = request.form.get("git_ref", "").strip()
+            pr = common.parse_pr_url(ref_input)
+            if pr:
+                git_url, git_ref = pr
+            else:
+                git_url = common.validate_git_url(request.form.get("git_url"))
+                git_ref = common.validate_git_ref(ref_input)
         elif source_type == "patch":
             base_sha = common.validate_base_sha(request.form.get("base_sha"))
             upload = request.files.get("patch")
@@ -458,8 +477,9 @@ def create_cluster_form():
         cursor = conn.execute(
             "INSERT INTO clusters "
             "(name, workers, image, ovn_image, source_type, patch_name, "
-            "patch_sha256, base_sha, status, created_at, expires_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?)",
+            "patch_sha256, base_sha, git_url, git_ref, status, created_at, "
+            "expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?)",
             (
                 name,
                 workers,
@@ -469,6 +489,8 @@ def create_cluster_form():
                 patch_name,
                 patch_sha256,
                 base_sha,
+                git_url,
+                git_ref,
                 common.utc_now(),
                 common.utc_after(ttl_hours),
             ),

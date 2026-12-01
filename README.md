@@ -27,7 +27,7 @@ provider, with storage isolated on a dedicated volume:
 - Open dashboard: create and delete clusters, view logs, open a terminal, download kubeconfigs
 - Web terminal (`kubectl`/`oc`) and kubeconfig download
 - Lifetime reaper and per-cluster logs
-- Optional OVN-Kubernetes deployment from a prebuilt image or an uploaded patch file
+- Optional OVN-Kubernetes deployment from a prebuilt image, an uploaded patch, or a public fork branch/PR
 
 Use it when the task only needs plain Kubernetes — manifest and API testing,
 quick `kubectl` sandboxes, or CNI development runs — and a full OpenShift
