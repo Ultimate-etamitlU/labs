@@ -26,7 +26,9 @@ The web container never receives the Podman socket. Only the localhost agent run
 
 ```text
 /kvm/kind-lab/
-├── src/          # this project
+├── labs/         # git clone of the public labs repo
+├── src -> labs/kind_lab  # symlink used by the systemd units
+├── cache/        # cached public ovn-kubernetes checkout for deploys
 ├── storage/      # isolated Podman graphroot for kind node images
 ├── data/         # portal SQLite DB, kubeconfig staging
 ├── config/       # storage.conf, portal.env, agent.token
@@ -37,12 +39,23 @@ Podman storage is isolated with `CONTAINERS_STORAGE_CONF=/kvm/kind-lab/config/st
 
 ## Install
 
+The host runs the portal from a clone of this repo. The repo is public, so
+the host needs no git credentials.
+
 On the Fedora host, as root:
 
 ```bash
-mkdir -p /kvm/kind-lab/src
-# copy this directory to /kvm/kind-lab/src, then:
+git clone --depth 1 https://github.com/Ultimate-etamitlU/labs.git /kvm/kind-lab/labs
+ln -s /kvm/kind-lab/labs/kind_lab /kvm/kind-lab/src
 /kvm/kind-lab/src/scripts/setup.sh
+```
+
+To update a running deployment:
+
+```bash
+git -C /kvm/kind-lab/labs pull --ff-only
+podman build -t localhost/kind-lab-portal:latest /kvm/kind-lab/src
+systemctl restart kind-lab-agent.service kind-lab-portal.service
 ```
 
 The setup script:
