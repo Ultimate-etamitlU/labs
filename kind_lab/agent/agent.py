@@ -224,6 +224,26 @@ def _ensure_ovn_repo() -> tuple[Path, str]:
     return OVN_REPO_DIR, out.strip()
 
 
+def _ovn_pods_ready(kubeconfig: Path) -> bool:
+    """Whether every pod in the ovn-kubernetes namespace is Ready."""
+    rc, _, _ = _run_capture(
+        [
+            KUBECTL_BIN,
+            "--kubeconfig",
+            str(kubeconfig),
+            "wait",
+            "-n",
+            "ovn-kubernetes",
+            "--for=condition=ready",
+            "pods",
+            "--all",
+            "--timeout=180s",
+        ],
+        timeout=240,
+    )
+    return rc == 0
+
+
 def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
     """Deploy ovn-kubernetes into an existing kind cluster with the given image."""
     repo, repo_sha = _ensure_ovn_repo()
@@ -254,15 +274,28 @@ def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
         },
         cwd=repo,
     )
+    warning = None
     if rc != 0:
-        raise RuntimeError(
-            f"ovn-kubernetes deploy failed (exit {rc}); see {cluster_dir / 'deploy.log'}"
+        # kind.sh's wait loop can underflow and exit non-zero even when the
+        # deploy succeeded (e.g. a kube-system pod restarts mid-run), so trust
+        # the actual pod state over the exit code.
+        if not _ovn_pods_ready(kubeconfig):
+            raise RuntimeError(
+                "ovn-kubernetes deploy failed "
+                f"(exit {rc}); see {cluster_dir / 'deploy.log'}"
+            )
+        warning = (
+            f"kind.sh exited {rc} but ovn-kubernetes pods are ready; "
+            f"see {cluster_dir / 'deploy.log'}"
         )
-    return {
+    result = {
         "image": ovn_image,
         "repo_sha": repo_sha,
         "deployed_at": common.utc_now(),
     }
+    if warning:
+        result["warning"] = warning
+    return result
 
 
 def create_cluster(payload: dict) -> dict:
