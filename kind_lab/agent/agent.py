@@ -54,6 +54,7 @@ REGISTRY_IMAGE = os.environ.get("REGISTRY_IMAGE", "docker.io/library/registry:2"
 SKOPEO_BIN = os.environ.get("SKOPEO_BIN", "/usr/bin/skopeo")
 MAKE_BIN = os.environ.get("MAKE_BIN", "/usr/bin/make")
 REGISTRY_HOST_REF = f"127.0.0.1:{REGISTRY_PORT}"
+BUILD_ROOT = ROOT / "builds"
 UPLOAD_ROOT = ROOT / "data" / "uploads"
 MUTATION_LOCK = threading.Lock()
 
