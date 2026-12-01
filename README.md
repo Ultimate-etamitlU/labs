@@ -24,7 +24,7 @@ integration, upgrade paths, or anything that depends on OpenShift APIs.
 Self-service [kind](https://kind.sigs.k8s.io/) clusters using the Podman
 provider, with storage isolated on a dedicated volume:
 
-- Public read-only dashboard; token login for create/delete
+- Open dashboard: create and delete clusters, view logs, open a terminal, download kubeconfigs
 - Web terminal (`kubectl`/`oc`) and kubeconfig download
 - Lifetime reaper and per-cluster logs
 - Optional OVN-Kubernetes deployment from a prebuilt, publicly pullable image

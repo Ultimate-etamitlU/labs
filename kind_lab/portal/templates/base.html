@@ -12,11 +12,6 @@
       <a href="{{ url_for('index') }}">kind-lab</a>
       <span>ephemeral Kubernetes</span>
     </div>
-    {% if session.get('auth') %}
-    <form method="post" action="{{ url_for('logout') }}">
-      <button class="link" type="submit">Log out</button>
-    </form>
-    {% endif %}
   </header>
   <main class="wrap">
     {% with messages = get_flashed_messages(with_categories=true) %}

@@ -52,7 +52,6 @@ if [[ ! -s "$ROOT/config/portal.env" ]]; then
     PUBLIC_HOST=$(hostname -f)
   fi
   cat > "$ROOT/config/portal.env" <<EOF
-PORTAL_TOKEN=$(openssl rand -hex 24)
 SECRET_KEY=$(openssl rand -hex 32)
 PUBLIC_HOST=$PUBLIC_HOST
 EOF
@@ -100,6 +99,5 @@ systemctl start kind-lab-portal.service
 
 echo
 echo "Portal: http://${PUBLIC_HOST:-$(hostname -f)}:8080"
-echo "Portal token: $ROOT/config/portal.env"
 echo "Agent token:  $ROOT/config/agent.token"
 echo "Storage:      $ROOT/storage"
