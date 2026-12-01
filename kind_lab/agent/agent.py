@@ -53,6 +53,10 @@ def _env() -> dict[str, str]:
     env["KIND_EXPERIMENTAL_PROVIDER"] = "podman"
     env["CONTAINERS_STORAGE_CONF"] = str(ROOT / "config" / "storage.conf")
     env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+    # systemd does not set HOME; without it kubectl writes a relative
+    # .kube/cache into the working directory (the helm chart) and breaks
+    # deploys with oversized release secrets.
+    env["HOME"] = os.environ.get("HOME") or "/root"
     return env
 
 
@@ -213,6 +217,17 @@ def _ensure_ovn_repo() -> tuple[Path, str]:
         if rc != 0:
             raise RuntimeError(
                 f"ovn-kubernetes checkout failed (exit {rc}); see {log_path}"
+            )
+        # Drop untracked leftovers (e.g. .kube caches) so they cannot end up
+        # packaged into the helm chart.
+        rc = _run_logged(
+            [GIT_BIN, "-C", str(OVN_REPO_DIR), "clean", "-fdq"],
+            log_path,
+            timeout=120,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"ovn-kubernetes clean failed (exit {rc}); see {log_path}"
             )
 
     rc, out, err = _run_capture(
