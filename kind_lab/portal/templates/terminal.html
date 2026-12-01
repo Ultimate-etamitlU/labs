@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ cluster.name }} terminal · kind-lab{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('index') }}">← Back to dashboard</a></p>
+<section class="card terminal-card">
+  <div class="terminal-header">
+    <div>
+      <h1>{{ cluster.name }}</h1>
+      <p class="muted small">KUBECONFIG is set automatically for this terminal.</p>
+    </div>
+    <span class="badge {{ cluster.status }}">{{ cluster.status }}</span>
+  </div>
+  <pre class="terminal-output" id="terminal-output">Connected to kind cluster {{ cluster.name }}.
+Type a kubectl or oc command, for example:
+  kubectl get nodes
+  kubectl get pods -A
+</pre>
+  <form class="terminal-form" id="terminal-form">
+    <span class="terminal-prompt">$</span>
+    <input id="terminal-input" autocomplete="off" spellcheck="false" placeholder="kubectl get nodes" required>
+    <button type="submit">Run</button>
+  </form>
+</section>
+<script>
+const form = document.getElementById('terminal-form');
+const input = document.getElementById('terminal-input');
+const output = document.getElementById('terminal-output');
+const history = [];
+let historyIndex = -1;
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const command = input.value.trim();
+  if (!command) return;
+  history.push(command);
+  historyIndex = history.length;
+  output.textContent += `\n$ ${command}\n`;
+  input.value = '';
+  input.disabled = true;
+  try {
+    const response = await fetch(window.location.href, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({command}),
+    });
+    const data = await response.json();
+    output.textContent += data.output || data.error || '';
+    if (data.output && !data.output.endsWith('\n')) output.textContent += '\n';
+  } catch (error) {
+    output.textContent += `Terminal error: ${error}\n`;
+  } finally {
+    input.disabled = false;
+    input.focus();
+    output.scrollTop = output.scrollHeight;
+  }
+});
+
+input.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowUp' && historyIndex > 0) {
+    historyIndex -= 1;
+    input.value = history[historyIndex];
+    event.preventDefault();
+  } else if (event.key === 'ArrowDown') {
+    if (historyIndex < history.length - 1) {
+      historyIndex += 1;
+      input.value = history[historyIndex];
+    } else {
+      historyIndex = history.length;
+      input.value = '';
+    }
+    event.preventDefault();
+  }
+});
+</script>
+{% endblock %}

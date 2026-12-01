@@ -1,0 +1,25 @@
+[Unit]
+Description=Kind Lab Portal
+After=kind-lab-agent.service
+Wants=kind-lab-agent.service
+
+[Container]
+Image=localhost/kind-lab-portal:latest
+ContainerName=kind-lab-portal
+Network=host
+Volume=/kvm/kind-lab/data:/data:Z
+EnvironmentFile=/kvm/kind-lab/config/portal.env
+Environment=PORTAL_DATA=/data
+Environment=AGENT_URL=http://127.0.0.1:19090
+Environment=AGENT_TOKEN_FILE=/data/agent.token
+Environment=MAX_CLUSTERS=3
+Environment=MAX_TOTAL_WORKERS=8
+Environment=MAX_TTL_HOURS=168
+Environment=PYTHONDONTWRITEBYTECODE=1
+User=1001
+NoNewPrivileges=true
+ReadOnly=true
+Tmpfs=/tmp:size=64M
+
+[Install]
+WantedBy=default.target

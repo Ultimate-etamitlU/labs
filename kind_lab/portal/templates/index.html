@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · kind-lab{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>Kubernetes lab slots</h1>
+    <p class="muted">Each slot is a kind cluster on the Fedora host. Clusters are deleted when their lifetime expires.</p>
+  </div>
+  <div class="health {{ 'ok' if health_ok else 'bad' }}">
+    <strong><span class="status-dot"></span>{{ 'Agent healthy' if health_ok else 'Agent unavailable' }}</strong>
+    {% if health.kind %}<span>{{ health.kind }}</span>{% endif %}
+    {% if health.podman %}<span>{{ health.podman }}</span>{% endif %}
+    {% if health.clusters is defined %}<span>{{ health.clusters }} host cluster(s)</span>{% endif %}
+    {% if health.error %}<span>{{ health.error }}</span>{% endif %}
+  </div>
+</section>
+
+{% if session.get('auth') %}
+<section class="card">
+  <h2>New cluster</h2>
+  <form method="post" action="{{ url_for('create_cluster_form') }}" class="grid-form">
+    <label>Name
+      <input name="name" pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" minlength="3" maxlength="30" placeholder="demo" required>
+    </label>
+    <label>Workers
+      <select name="workers">
+        <option value="0">0</option>
+        <option value="1" selected>1</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+        <option value="5">5</option>
+      </select>
+    </label>
+    <label>Lifetime (hours)
+      <input type="number" name="ttl_hours" min="1" max="{{ limits.ttl }}" value="24" required>
+    </label>
+    <label>Node image
+      <input name="image" value="kindest/node:v1.34.0" required>
+    </label>
+    <button type="submit">Create cluster</button>
+  </form>
+  <p class="muted small">Limits: {{ limits.clusters }} clusters, {{ limits.workers }} total workers, {{ limits.ttl }} hours maximum lifetime.</p>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Clusters</h2>
+  <p class="muted small">Total created on this portal: <strong>{{ total_created }}</strong></p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Workers</th>
+          <th>Status</th>
+          <th>API port</th>
+          <th>Created</th>
+          <th>Expires</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for cluster in clusters %}
+        <tr>
+          <td><strong>{{ cluster.name }}</strong></td>
+          <td>{{ cluster.workers }}</td>
+          <td><span class="badge {{ cluster.status }}">{{ cluster.status }}</span></td>
+          <td>{{ cluster.api_port or '—' }}</td>
+          <td class="muted">{{ cluster.created_at }}</td>
+          <td class="{{ 'expired' if cluster.expires_at|expired else 'muted' }}">{{ cluster.expires_at }}</td>
+          <td class="actions">
+            {% if session.get('auth') %}
+            <a class="button small" href="{{ url_for('cluster_kubeconfig', row_id=cluster.id) }}">Kubeconfig</a>
+            <a class="button small ghost" href="{{ url_for('cluster_terminal', row_id=cluster.id) }}">Terminal</a>
+            <a class="button small ghost" href="{{ url_for('cluster_logs', row_id=cluster.id) }}">Logs</a>
+            <form method="post" action="{{ url_for('delete_cluster_form', row_id=cluster.id) }}" onsubmit="return confirm('Delete {{ cluster.name }} and all of its data?');">
+              <button class="danger small" type="submit">Delete</button>
+            </form>
+            {% else %}
+            <span class="muted">View only</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% if cluster.error %}
+        <tr><td colspan="7" class="error-text">{{ cluster.error }}</td></tr>
+        {% endif %}
+      {% else %}
+        <tr><td colspan="7" class="muted">No clusters yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

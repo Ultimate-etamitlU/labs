@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ cluster.name }} logs · kind-lab{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('index') }}">← Back to dashboard</a></p>
+<section class="card">
+  <h1>{{ cluster.name }} logs</h1>
+  {% if not ok %}<div class="flash error">Could not read the full log file.</div>{% endif %}
+  <pre class="logs">{{ logs }}</pre>
+</section>
+<meta http-equiv="refresh" content="5">
+{% endblock %}
