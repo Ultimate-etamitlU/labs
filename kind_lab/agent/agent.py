@@ -326,6 +326,12 @@ def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
     return result
 
 
+def _write_meta(cluster_dir: Path, meta: dict) -> None:
+    (cluster_dir / "meta.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
+
+
 def create_cluster(payload: dict) -> dict:
     with MUTATION_LOCK:
         existing = _kind_clusters()
@@ -345,40 +351,50 @@ def create_cluster(payload: dict) -> dict:
             "ovn_image": ovn_image,
             "api_port": api_port,
             "created_at": common.utc_now(),
+            "phase": "creating",
         }
-        (cluster_dir / "meta.json").write_text(
-            json.dumps(meta, indent=2) + "\n", encoding="utf-8"
-        )
+        _write_meta(cluster_dir, meta)
 
-        rc = _run_logged(
-            [
-                KIND_BIN,
-                "create",
-                "cluster",
-                "--name",
-                PREFIX + name,
-                "--kubeconfig",
-                str(cluster_dir / "kubeconfig.yaml"),
-                "--config",
-                str(config_path),
-                "--image",
-                image,
-                "--wait",
-                "10m",
-            ],
-            cluster_dir / "create.log",
-            timeout=1200,
-        )
-        if rc != 0:
-            raise RuntimeError(
-                f"kind create failed (exit {rc}); see {cluster_dir / 'create.log'}"
+        try:
+            rc = _run_logged(
+                [
+                    KIND_BIN,
+                    "create",
+                    "cluster",
+                    "--name",
+                    PREFIX + name,
+                    "--kubeconfig",
+                    str(cluster_dir / "kubeconfig.yaml"),
+                    "--config",
+                    str(config_path),
+                    "--image",
+                    image,
+                    "--wait",
+                    "10m",
+                ],
+                cluster_dir / "create.log",
+                timeout=1200,
             )
+            if rc != 0:
+                raise RuntimeError(
+                    f"kind create failed (exit {rc}); see {cluster_dir / 'create.log'}"
+                )
 
-        if ovn_image:
-            meta["ovn"] = deploy_ovn(name, ovn_image, cluster_dir)
-            (cluster_dir / "meta.json").write_text(
-                json.dumps(meta, indent=2) + "\n", encoding="utf-8"
-            )
+            if ovn_image:
+                meta["phase"] = "deploying"
+                _write_meta(cluster_dir, meta)
+                meta["ovn"] = deploy_ovn(name, ovn_image, cluster_dir)
+
+            meta["phase"] = "running"
+            _write_meta(cluster_dir, meta)
+        except Exception as exc:
+            meta["phase"] = "failed"
+            meta["error"] = str(exc)
+            try:
+                _write_meta(cluster_dir, meta)
+            except OSError:
+                pass
+            raise
         return meta
 
 
@@ -423,12 +439,17 @@ def get_kubeconfig(name: str) -> str:
 def get_logs(name: str, lines: int) -> str:
     name = common.validate_name(name)
     cluster_dir = CLUSTER_ROOT / name
+    chunks: list[str] = []
     for filename in ("create.log", "deploy.log", "delete.log"):
         path = cluster_dir / filename
-        if path.exists():
-            content = path.read_text(encoding="utf-8", errors="replace").splitlines()
-            return "\n".join(content[-lines:]) + "\n"
-    raise FileNotFoundError(f"no logs for cluster {name}")
+        if not path.exists():
+            continue
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        chunks.append(f"==> {filename} <==")
+        chunks.extend(content[-lines:])
+    if not chunks:
+        raise FileNotFoundError(f"no logs for cluster {name}")
+    return "\n".join(chunks) + "\n"
 
 
 def exec_cluster_command(name: str, command: str) -> dict:

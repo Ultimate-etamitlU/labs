@@ -79,8 +79,11 @@ credentials.
 - First deploy clones `https://github.com/ovn-kubernetes/ovn-kubernetes` into
   `/kvm/kind-lab/cache/ovn-kubernetes` and records the commit in the cluster's
   `meta.json`.
-- Deploy output goes to `/kvm/kind-lab/clusters/<name>/deploy.log` and is shown
-  in the portal's Logs view.
+- Deploy output goes to `/kvm/kind-lab/clusters/<name>/deploy.log`; the Logs
+  view shows create, deploy, and delete logs together.
+- The dashboard follows the cluster through `creating` → `deploying` →
+  `running`, and shows the deployed OVN revision (short SHA) plus any deploy
+  warning from `meta.json`.
 - Allowed registries default to `quay.io`, `ghcr.io`, `docker.io`,
   `registry.k8s.io`, `gcr.io`, and `public.ecr.aws`. Override with the
   `OVN_IMAGE_REGISTRIES` environment variable (comma-separated, agent service).

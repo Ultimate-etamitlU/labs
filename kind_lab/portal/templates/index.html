@@ -69,6 +69,8 @@
         <tr>
           <td><strong>{{ cluster.name }}</strong>
             {% if cluster.ovn_image %}<div class="muted small">{{ cluster.ovn_image }}</div>{% endif %}
+            {% if cluster.ovn_repo %}<div class="muted small">ovn-k {{ cluster.ovn_repo }}</div>{% endif %}
+            {% if cluster.ovn_warning %}<div class="small warn-text">{{ cluster.ovn_warning }}</div>{% endif %}
           </td>
           <td>{{ cluster.workers }}</td>
           <td><span class="badge {{ cluster.status }}">{{ cluster.status }}</span></td>
