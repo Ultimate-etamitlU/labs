@@ -53,7 +53,7 @@ REGISTRY_PORT = int(os.environ.get("REGISTRY_PORT", "5000"))
 REGISTRY_IMAGE = os.environ.get("REGISTRY_IMAGE", "docker.io/library/registry:2")
 SKOPEO_BIN = os.environ.get("SKOPEO_BIN", "/usr/bin/skopeo")
 MAKE_BIN = os.environ.get("MAKE_BIN", "/usr/bin/make")
-BUILD_ROOT = ROOT / "builds"
+REGISTRY_HOST_REF = f"127.0.0.1:{REGISTRY_PORT}"
 UPLOAD_ROOT = ROOT / "data" / "uploads"
 MUTATION_LOCK = threading.Lock()
 
@@ -442,25 +442,26 @@ def _ensure_registry(name: str, cluster_dir: Path) -> None:
             [PODMAN_BIN, "network", "connect", "kind", REGISTRY_NAME], timeout=60
         )
 
-    cert_dir = f"/etc/containerd/certs.d/localhost:{REGISTRY_PORT}"
     hosts = f'[host."http://{REGISTRY_NAME}:{REGISTRY_PORT}"]'
     for node in _kind_nodes(name):
-        _run_capture([PODMAN_BIN, "exec", node, "mkdir", "-p", cert_dir])
-        rc, out, err = _run_capture(
-            [
-                PODMAN_BIN,
-                "exec",
-                node,
-                "sh",
-                "-c",
-                f"printf '%s\\n' '{hosts}' > {cert_dir}/hosts.toml",
-            ],
-            timeout=60,
-        )
-        if rc != 0:
-            raise RuntimeError(
-                f"registry config failed on {node}: {(err or out).strip()}"
+        for registry_host in ("127.0.0.1", "localhost"):
+            cert_dir = f"/etc/containerd/certs.d/{registry_host}:{REGISTRY_PORT}"
+            _run_capture([PODMAN_BIN, "exec", node, "mkdir", "-p", cert_dir])
+            rc, out, err = _run_capture(
+                [
+                    PODMAN_BIN,
+                    "exec",
+                    node,
+                    "sh",
+                    "-c",
+                    f"printf '%s\\n' '{hosts}' > {cert_dir}/hosts.toml",
+                ],
+                timeout=60,
             )
+            if rc != 0:
+                raise RuntimeError(
+                    f"registry config failed on {node}: {(err or out).strip()}"
+                )
 
 
 def _image_in_registry(image: str) -> bool:
@@ -587,13 +588,20 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
         )
 
     image = (
-        f"localhost:{REGISTRY_PORT}/ovn-daemonset-{OVN_IMAGE_FAMILY}"
+        f"{REGISTRY_HOST_REF}/ovn-daemonset-{OVN_IMAGE_FAMILY}"
         f":patch-{patch_sha[:12]}"
     )
     if not _image_in_registry(image):
         rc, _, _ = _run_capture([PODMAN_BIN, "image", "exists", image], timeout=60)
         if rc != 0:
-            _build_ovn_image(worktree, image, cluster_dir)
+            legacy = image.replace(REGISTRY_HOST_REF, f"localhost:{REGISTRY_PORT}", 1)
+            rc, _, _ = _run_capture(
+                [PODMAN_BIN, "image", "exists", legacy], timeout=60
+            )
+            if rc == 0:
+                _run_capture([PODMAN_BIN, "tag", legacy, image], timeout=60)
+            else:
+                _build_ovn_image(worktree, image, cluster_dir)
         _push_image(image, build_log)
 
     return image, {
