@@ -45,6 +45,15 @@ OVN_REPO_URL = os.environ.get(
 OVN_REPO_BRANCH = os.environ.get("OVN_REPO_BRANCH", "master")
 OVN_REPO_DIR = CACHE_ROOT / "ovn-kubernetes"
 OVN_DEPLOY_TIMEOUT = int(os.environ.get("OVN_DEPLOY_TIMEOUT", "1800"))
+OVN_BUILD_TIMEOUT = int(os.environ.get("OVN_BUILD_TIMEOUT", "1800"))
+OVN_IMAGE_FAMILY = os.environ.get("OVN_IMAGE_FAMILY", "fedora")
+REGISTRY_NAME = os.environ.get("REGISTRY_NAME", "kind-lab-registry")
+REGISTRY_PORT = int(os.environ.get("REGISTRY_PORT", "5000"))
+REGISTRY_IMAGE = os.environ.get("REGISTRY_IMAGE", "docker.io/library/registry:2")
+SKOPEO_BIN = os.environ.get("SKOPEO_BIN", "/usr/bin/skopeo")
+MAKE_BIN = os.environ.get("MAKE_BIN", "/usr/bin/make")
+BUILD_ROOT = ROOT / "builds"
+UPLOAD_ROOT = ROOT / "data" / "uploads"
 MUTATION_LOCK = threading.Lock()
 
 
@@ -109,18 +118,41 @@ def _kind_clusters() -> list[str]:
     ]
 
 
-def _validate_create(payload: dict, existing: list[str]) -> tuple[str, int, str, str]:
+def _parse_source(payload: dict) -> dict:
+    source = payload.get("source") or {}
+    if not source and payload.get("ovn_image"):
+        source = {"type": "image", "image": payload.get("ovn_image")}
+    if not source:
+        return {}
+    source = dict(source)
+    source["type"] = common.validate_source_type(source.get("type"))
+    if source["type"] == "image":
+        image = common.validate_ovn_image(
+            source.get("image") or payload.get("ovn_image")
+        )
+        if not image:
+            raise ValueError("image source requires an image reference")
+        source["image"] = image
+    elif source["type"] == "patch":
+        common.validate_base_sha(source.get("base_sha"))
+        common.validate_patch_name(source.get("patch_name"))
+    return source
+
+
+def _validate_create(
+    payload: dict, existing: list[str]
+) -> tuple[str, int, str, dict]:
     name = common.validate_name(str(payload.get("name", "")))
     workers = common.validate_workers(payload.get("workers", 0))
     if workers > MAX_CLUSTER_WORKERS:
         raise ValueError(f"workers must be between 0 and {MAX_CLUSTER_WORKERS}")
     image = common.validate_image(payload.get("image") or DEFAULT_IMAGE)
-    ovn_image = common.validate_ovn_image(payload.get("ovn_image"))
+    source = _parse_source(payload)
     if PREFIX + name in existing:
         raise FileExistsError(f"cluster {name} already exists")
     if len(existing) >= MAX_CLUSTERS:
         raise RuntimeError(f"cluster limit reached ({MAX_CLUSTERS})")
-    return name, workers, image, ovn_image
+    return name, workers, image, source
 
 
 def _api_port(name: str) -> int:
@@ -260,7 +292,9 @@ def _ovn_pods_ready(kubeconfig: Path) -> bool:
     return rc == 0
 
 
-def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
+def deploy_ovn(
+    name: str, ovn_image: str, cluster_dir: Path, local_registry: bool = False
+) -> dict:
     """Deploy ovn-kubernetes into an existing kind cluster with the given image."""
     repo, repo_sha = _ensure_ovn_repo()
     script = repo / "contrib" / "kind.sh"
@@ -270,30 +304,36 @@ def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
     if not kubeconfig.is_file():
         raise FileNotFoundError(f"kubeconfig missing for cluster {name}")
 
-    # kind.sh's install_image() does `podman save` on the local graphroot, so
-    # the image must exist there before the deploy runs.
-    rc = _run_logged(
-        [PODMAN_BIN, "pull", ovn_image],
-        cluster_dir / "deploy.log",
-        timeout=900,
-    )
-    if rc != 0:
-        raise RuntimeError(
-            f"failed to pull {ovn_image} (exit {rc}); see {cluster_dir / 'deploy.log'}"
+    if not local_registry:
+        # kind.sh's install_image() does `podman save` on the local graphroot,
+        # so a remote image must exist there before the deploy runs.
+        rc = _run_logged(
+            [PODMAN_BIN, "pull", ovn_image],
+            cluster_dir / "deploy.log",
+            timeout=900,
         )
+        if rc != 0:
+            raise RuntimeError(
+                f"failed to pull {ovn_image} (exit {rc}); "
+                f"see {cluster_dir / 'deploy.log'}"
+            )
 
+    args = [
+        BASH_BIN,
+        str(script),
+        "--deploy",
+        "-ov",
+        ovn_image,
+        "-cn",
+        PREFIX + name,
+        "-kc",
+        str(kubeconfig),
+    ]
+    if local_registry:
+        # image lives in the portal registry; skip kind load, nodes pull it.
+        args.append("-lr")
     rc = _run_logged(
-        [
-            BASH_BIN,
-            str(script),
-            "--deploy",
-            "-ov",
-            ovn_image,
-            "-cn",
-            PREFIX + name,
-            "-kc",
-            str(kubeconfig),
-        ],
+        args,
         cluster_dir / "deploy.log",
         timeout=OVN_DEPLOY_TIMEOUT,
         env_extra={
@@ -326,6 +366,221 @@ def deploy_ovn(name: str, ovn_image: str, cluster_dir: Path) -> dict:
     return result
 
 
+def _kind_nodes(name: str) -> list[str]:
+    rc, out, err = _run_capture(
+        [KIND_BIN, "get", "nodes", "--name", PREFIX + name], timeout=60
+    )
+    if rc != 0:
+        raise RuntimeError((err or out).strip() or "kind get nodes failed")
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _ensure_registry(name: str, cluster_dir: Path) -> None:
+    """Run the portal registry and point kind nodes at it over the kind network."""
+    log = cluster_dir / "build.log"
+    rc, out, _ = _run_capture(
+        [PODMAN_BIN, "inspect", "-f", "{{.State.Running}}", REGISTRY_NAME]
+    )
+    if rc != 0:
+        rc = _run_logged(
+            [
+                PODMAN_BIN,
+                "run",
+                "-d",
+                "--restart=always",
+                "-p",
+                f"127.0.0.1:{REGISTRY_PORT}:5000",
+                "--name",
+                REGISTRY_NAME,
+                REGISTRY_IMAGE,
+            ],
+            log,
+            timeout=600,
+        )
+        if rc != 0:
+            raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
+    elif out.strip() != "true":
+        rc = _run_logged([PODMAN_BIN, "start", REGISTRY_NAME], log, timeout=120)
+        if rc != 0:
+            raise RuntimeError(f"registry start failed (exit {rc}); see {log}")
+
+    rc, out, _ = _run_capture(
+        [
+            PODMAN_BIN,
+            "inspect",
+            "-f",
+            "{{json .NetworkSettings.Networks.kind}}",
+            REGISTRY_NAME,
+        ]
+    )
+    if rc == 0 and out.strip() in {"", "null"}:
+        _run_capture(
+            [PODMAN_BIN, "network", "connect", "kind", REGISTRY_NAME], timeout=60
+        )
+
+    cert_dir = f"/etc/containerd/certs.d/localhost:{REGISTRY_PORT}"
+    hosts = f'[host."http://{REGISTRY_NAME}:{REGISTRY_PORT}"]'
+    for node in _kind_nodes(name):
+        _run_capture([PODMAN_BIN, "exec", node, "mkdir", "-p", cert_dir])
+        rc, out, err = _run_capture(
+            [
+                PODMAN_BIN,
+                "exec",
+                node,
+                "sh",
+                "-c",
+                f"printf '%s\\n' '{hosts}' > {cert_dir}/hosts.toml",
+            ],
+            timeout=60,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"registry config failed on {node}: {(err or out).strip()}"
+            )
+
+
+def _image_in_registry(image: str) -> bool:
+    rc, _, _ = _run_capture(
+        [SKOPEO_BIN, "inspect", "--tls-verify=false", f"docker://{image}"],
+        timeout=60,
+    )
+    return rc == 0
+
+
+def _push_image(image: str, log: Path) -> None:
+    for attempt in range(5):
+        rc = _run_logged(
+            [PODMAN_BIN, "push", "--tls-verify=false", image], log, timeout=1200
+        )
+        if rc == 0:
+            return
+        if attempt < 4:
+            time.sleep(3)
+    raise RuntimeError(f"image push failed (exit {rc}); see {log}")
+
+
+def _build_ovn_image(worktree: Path, image: str, cluster_dir: Path) -> None:
+    log = cluster_dir / "build.log"
+    rc = _run_logged(
+        [
+            MAKE_BIN,
+            "-C",
+            str(worktree / "dist" / "images"),
+            f"IMAGE={image}",
+            "OCI_BIN=podman",
+            f"{OVN_IMAGE_FAMILY}-image",
+        ],
+        log,
+        timeout=OVN_BUILD_TIMEOUT,
+        cwd=worktree,
+    )
+    if rc != 0:
+        raise RuntimeError(f"image build failed (exit {rc}); see {log}")
+
+
+def _resolve_commit(repo: Path, rev: str, log: Path) -> str:
+    rc, _, _ = _run_capture(
+        [GIT_BIN, "-C", str(repo), "cat-file", "-e", f"{rev}^{{commit}}"],
+        timeout=30,
+    )
+    if rc != 0:
+        _run_logged(
+            [GIT_BIN, "-C", str(repo), "fetch", "--depth", "1", "origin", rev],
+            log,
+            timeout=600,
+        )
+    rc, out, err = _run_capture(
+        [GIT_BIN, "-C", str(repo), "rev-parse", f"{rev}^{{commit}}"], timeout=30
+    )
+    if rc != 0:
+        raise RuntimeError((err or out).strip() or f"cannot resolve commit {rev}")
+    return out.strip()
+
+
+def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, dict]:
+    """Turn a source spec into a deployable image reference plus provenance."""
+    source = payload.get("source") or {}
+    if not source and payload.get("ovn_image"):
+        source = {"type": "image", "image": payload.get("ovn_image")}
+    if not source:
+        return "", {}
+
+    source_type = common.validate_source_type(source.get("type"))
+    if source_type == "image":
+        image = common.validate_ovn_image(
+            source.get("image") or payload.get("ovn_image")
+        )
+        if not image:
+            raise ValueError("image source requires an image reference")
+        return image, {"type": "image", "image": image}
+
+    if source_type == "git":
+        raise ValueError("git source is not available yet")
+
+    # patch
+    patch_name = common.validate_patch_name(source.get("patch_name"))
+    patch_path = (UPLOAD_ROOT / patch_name).resolve()
+    upload_root = UPLOAD_ROOT.resolve()
+    if upload_root not in patch_path.parents or not patch_path.is_file():
+        raise ValueError("patch file not found")
+    patch_sha = common.validate_patch(patch_path.read_bytes())
+    expected = str(source.get("patch_sha256") or "").strip().lower()
+    if expected and expected != patch_sha:
+        raise ValueError("patch checksum mismatch")
+    base_sha = common.validate_base_sha(source.get("base_sha"))
+
+    repo, repo_sha = _ensure_ovn_repo()
+    build_log = cluster_dir / "build.log"
+    base = _resolve_commit(repo, base_sha or repo_sha, build_log)
+
+    worktree = BUILD_ROOT / name
+    shutil.rmtree(worktree, ignore_errors=True)
+    _run_capture([GIT_BIN, "-C", str(repo), "worktree", "prune"], timeout=60)
+    rc = _run_logged(
+        [
+            GIT_BIN,
+            "-C",
+            str(repo),
+            "worktree",
+            "add",
+            "--detach",
+            str(worktree),
+            base,
+        ],
+        build_log,
+        timeout=300,
+    )
+    if rc != 0:
+        raise RuntimeError(f"worktree create failed (exit {rc}); see {build_log}")
+    rc = _run_logged(
+        [GIT_BIN, "-C", str(worktree), "apply", str(patch_path)],
+        build_log,
+        timeout=120,
+    )
+    if rc != 0:
+        raise RuntimeError(
+            f"patch does not apply to {base} (exit {rc}); see {build_log}"
+        )
+
+    image = (
+        f"localhost:{REGISTRY_PORT}/ovn-daemonset-{OVN_IMAGE_FAMILY}"
+        f":patch-{patch_sha[:12]}"
+    )
+    if not _image_in_registry(image):
+        rc, _, _ = _run_capture([PODMAN_BIN, "image", "exists", image], timeout=60)
+        if rc != 0:
+            _build_ovn_image(worktree, image, cluster_dir)
+        _push_image(image, build_log)
+
+    return image, {
+        "type": "patch",
+        "base_sha": base,
+        "patch_sha256": patch_sha,
+        "image": image,
+        "repo_sha": repo_sha,
+    }
+
+
 def _write_meta(cluster_dir: Path, meta: dict) -> None:
     (cluster_dir / "meta.json").write_text(
         json.dumps(meta, indent=2) + "\n", encoding="utf-8"
@@ -335,7 +590,7 @@ def _write_meta(cluster_dir: Path, meta: dict) -> None:
 def create_cluster(payload: dict) -> dict:
     with MUTATION_LOCK:
         existing = _kind_clusters()
-        name, workers, image, ovn_image = _validate_create(payload, existing)
+        name, workers, image, source = _validate_create(payload, existing)
         cluster_dir = CLUSTER_ROOT / name
         if cluster_dir.exists():
             raise FileExistsError(f"cluster directory already exists: {cluster_dir}")
@@ -348,7 +603,8 @@ def create_cluster(payload: dict) -> dict:
             "name": name,
             "workers": workers,
             "image": image,
-            "ovn_image": ovn_image,
+            "ovn_image": source.get("image", "") if source else "",
+            "source": {"type": source.get("type", "")} if source else {},
             "api_port": api_port,
             "created_at": common.utc_now(),
             "phase": "creating",
@@ -380,10 +636,19 @@ def create_cluster(payload: dict) -> dict:
                     f"kind create failed (exit {rc}); see {cluster_dir / 'create.log'}"
                 )
 
-            if ovn_image:
+            if source:
                 meta["phase"] = "deploying"
                 _write_meta(cluster_dir, meta)
-                meta["ovn"] = deploy_ovn(name, ovn_image, cluster_dir)
+                local_registry = source.get("type") != "image"
+                if local_registry:
+                    _ensure_registry(name, cluster_dir)
+                ovn_image, source_meta = _resolve_source(payload, name, cluster_dir)
+                meta["ovn"] = deploy_ovn(
+                    name, ovn_image, cluster_dir, local_registry=local_registry
+                )
+                meta["ovn_image"] = ovn_image
+                meta["source"] = source_meta
+                _write_meta(cluster_dir, meta)
 
             meta["phase"] = "running"
             _write_meta(cluster_dir, meta)
@@ -422,6 +687,12 @@ def delete_cluster(name: str) -> dict:
                 raise RuntimeError(
                     f"kind delete failed (exit {rc}); see {cluster_dir / 'delete.log'}"
                 )
+        worktree = BUILD_ROOT / name
+        if worktree.exists():
+            shutil.rmtree(worktree, ignore_errors=True)
+            _run_capture(
+                [GIT_BIN, "-C", str(OVN_REPO_DIR), "worktree", "prune"], timeout=60
+            )
         shutil.rmtree(cluster_dir, ignore_errors=True)
         return {"name": name, "deleted": True}
 
@@ -440,7 +711,7 @@ def get_logs(name: str, lines: int) -> str:
     name = common.validate_name(name)
     cluster_dir = CLUSTER_ROOT / name
     chunks: list[str] = []
-    for filename in ("create.log", "deploy.log", "delete.log"):
+    for filename in ("create.log", "build.log", "deploy.log", "delete.log"):
         path = cluster_dir / filename
         if not path.exists():
             continue
@@ -504,6 +775,14 @@ def health() -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
 
+    registry = False
+    rc, out, _ = _run_capture(
+        [PODMAN_BIN, "inspect", "-f", "{{.State.Running}}", REGISTRY_NAME],
+        timeout=10,
+    )
+    if rc == 0 and out.strip() == "true":
+        registry = True
+
     ovn_repo = None
     if (OVN_REPO_DIR / ".git").is_dir():
         rc, out, _ = _run_capture(
@@ -520,6 +799,7 @@ def health() -> dict:
         "storage_conf": str(ROOT / "config" / "storage.conf"),
         "clusters": clusters,
         "ovn_repo": ovn_repo,
+        "registry": registry,
     }
 
 

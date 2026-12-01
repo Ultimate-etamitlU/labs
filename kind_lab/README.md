@@ -79,19 +79,31 @@ Portal URL: `http://<host>:8080`
 
 The kubeconfig is rewritten to use the host's public address and `tls-server-name: localhost`, because kind's API server certificate is issued for localhost/127.0.0.1. Set `PUBLIC_HOST` in `/kvm/kind-lab/config/portal.env` if the detected address is wrong, then restart the portal.
 
-### Deploying OVN-Kubernetes from an image
+### Deploying OVN-Kubernetes with your code
 
-The create form has an optional **OVN-Kubernetes image** field. When set, the
-agent creates the kind cluster, then runs the upstream `contrib/kind.sh
---deploy` from a cached public checkout to install OVN-Kubernetes with that
-image. The image must be publicly pullable — the host stores no registry
-credentials.
+The create form has an optional OVN-Kubernetes source with two modes.
+
+**Prebuilt image** — paste an image reference. The agent creates the kind
+cluster, then runs the upstream `contrib/kind.sh --deploy` from a cached public
+checkout with that image. The image must be publicly pullable — the host stores
+no registry credentials.
+
+**Patch file** — upload a `git diff` (max 2 MiB). The agent applies it to a
+pinned upstream commit (`master` HEAD by default, or the base SHA you provide),
+builds the ovn-k image, pushes it to a registry running inside the portal's
+Podman storage, and deploys it. Kind nodes pull from that registry, so no image
+is loaded into the nodes.
+
+- Built images are tagged `localhost:5000/ovn-daemonset-<family>:patch-<sha12>`
+  and reused for identical patches.
+- `meta.json` records the base commit, patch SHA-256, built image, and repo
+  revision.
 
 - First deploy clones `https://github.com/ovn-kubernetes/ovn-kubernetes` into
   `/kvm/kind-lab/cache/ovn-kubernetes` and records the commit in the cluster's
   `meta.json`.
-- Deploy output goes to `/kvm/kind-lab/clusters/<name>/deploy.log`; the Logs
-  view shows create, deploy, and delete logs together.
+- Build and deploy output go to `/kvm/kind-lab/clusters/<name>/build.log` and
+  `deploy.log`; the Logs view shows them together with the create log.
 - The dashboard follows the cluster through `creating` → `deploying` →
   `running`, and shows the deployed OVN revision (short SHA) plus any deploy
   warning from `meta.json`.

@@ -64,6 +64,60 @@ class OvnImageTests(unittest.TestCase):
                 common.validate_ovn_image(value)
 
 
+class SourceTests(unittest.TestCase):
+    def test_source_type(self):
+        self.assertEqual(common.validate_source_type("image"), "image")
+        self.assertEqual(common.validate_source_type("PATCH"), "patch")
+        self.assertEqual(common.validate_source_type(None), "image")
+        with self.assertRaises(ValueError):
+            common.validate_source_type("tarball")
+
+    def test_git_url(self):
+        for value in (
+            "https://github.com/example/ovn-kubernetes",
+            "https://github.com/example/ovn-kubernetes.git",
+            "https://gitlab.com/example/ovn-kubernetes",
+        ):
+            self.assertTrue(common.validate_git_url(value).startswith("https://"))
+        for value in (
+            "http://github.com/example/ovn-kubernetes",
+            "https://example.com/example/ovn-kubernetes",
+            "git@github.com:example/ovn-kubernetes.git",
+        ):
+            with self.assertRaises(ValueError):
+                common.validate_git_url(value)
+
+    def test_git_ref(self):
+        self.assertEqual(common.validate_git_ref("fix/thing"), "fix/thing")
+        for value in ("", "a..b", "bad ref", "-bad"):
+            with self.assertRaises(ValueError):
+                common.validate_git_ref(value)
+
+    def test_base_sha(self):
+        self.assertEqual(common.validate_base_sha(""), "")
+        self.assertEqual(common.validate_base_sha("ABC1234"), "abc1234")
+        with self.assertRaises(ValueError):
+            common.validate_base_sha("xyz")
+
+    def test_patch(self):
+        patch = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n"
+        self.assertEqual(len(common.validate_patch(patch)), 64)
+        with self.assertRaises(ValueError):
+            common.validate_patch(b"")
+        with self.assertRaises(ValueError):
+            common.validate_patch(b"not a patch")
+        with self.assertRaises(ValueError):
+            common.validate_patch(patch, max_bytes=4)
+
+    def test_patch_name(self):
+        self.assertEqual(
+            common.validate_patch_name("a" * 32 + ".patch"), "a" * 32 + ".patch"
+        )
+        for value in ("../x.patch", "a.patch", "A" * 32 + ".patch"):
+            with self.assertRaises(ValueError):
+                common.validate_patch_name(value)
+
+
 class KubeconfigTests(unittest.TestCase):
     SOURCE = """apiVersion: v1
 clusters:

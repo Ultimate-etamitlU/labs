@@ -12,6 +12,7 @@ from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from urllib import error as urlerror, request as urlrequest
+from uuid import uuid4
 
 from flask import (
     Flask,
@@ -44,7 +45,7 @@ app = Flask(__name__)
 app.secret_key = SECRET_KEY
 app.permanent_session_lifetime = timedelta(hours=12)
 app.config.update(
-    MAX_CONTENT_LENGTH=64 * 1024,
+    MAX_CONTENT_LENGTH=3 * 1024 * 1024,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
 )
@@ -83,8 +84,15 @@ def init_db() -> None:
             row["name"]
             for row in conn.execute("PRAGMA table_info(clusters)").fetchall()
         }
-        if "ovn_image" not in columns:
-            conn.execute("ALTER TABLE clusters ADD COLUMN ovn_image TEXT")
+        for column in (
+            "ovn_image",
+            "source_type",
+            "patch_name",
+            "patch_sha256",
+            "base_sha",
+        ):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE clusters ADD COLUMN {column} TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS portal_stats (
@@ -192,7 +200,7 @@ def _create_task(row_id: int) -> None:
             "name": row["name"],
             "workers": row["workers"],
             "image": row["image"],
-            "ovn_image": row["ovn_image"] or "",
+            "source": _source_payload(row),
         },
         timeout=3600,
     )
@@ -318,6 +326,20 @@ def agent_clusters() -> dict[str, dict]:
     }
 
 
+def _source_payload(row) -> dict:
+    source_type = row["source_type"] or ("image" if row["ovn_image"] else "")
+    if source_type == "image" and row["ovn_image"]:
+        return {"type": "image", "image": row["ovn_image"]}
+    if source_type == "patch" and row["patch_name"]:
+        return {
+            "type": "patch",
+            "patch_name": row["patch_name"],
+            "patch_sha256": row["patch_sha256"] or "",
+            "base_sha": row["base_sha"] or "",
+        }
+    return {}
+
+
 def _cluster_views(agent_meta: dict[str, dict]) -> list[dict]:
     views: list[dict] = []
     for row in rows():
@@ -340,6 +362,8 @@ def _cluster_views(agent_meta: dict[str, dict]) -> list[dict]:
                 "expires_at": row["expires_at"],
                 "error": row["error"],
                 "ovn_image": row["ovn_image"],
+                "source_type": row["source_type"] or "",
+                "patch_sha": (row["patch_sha256"] or "")[:12],
                 "ovn_repo": repo_sha[:7],
                 "ovn_warning": ovn.get("warning") or "",
             }
@@ -374,7 +398,26 @@ def create_cluster_form():
             request.form.get("ttl_hours", "24"), MAX_TTL_HOURS
         )
         image = common.validate_image(request.form.get("image"))
-        ovn_image = common.validate_ovn_image(request.form.get("ovn_image"))
+        source_type = common.validate_source_type(
+            request.form.get("source_type") or "image"
+        )
+        ovn_image = ""
+        patch_name = ""
+        patch_sha256 = ""
+        base_sha = ""
+        if source_type == "image":
+            ovn_image = common.validate_ovn_image(request.form.get("ovn_image"))
+        elif source_type == "patch":
+            base_sha = common.validate_base_sha(request.form.get("base_sha"))
+            upload = request.files.get("patch")
+            data = upload.read() if upload else b""
+            patch_sha256 = common.validate_patch(data)
+            uploads = DATA / "uploads"
+            uploads.mkdir(parents=True, exist_ok=True)
+            patch_name = f"{uuid4().hex}.patch"
+            (uploads / patch_name).write_bytes(data)
+        else:
+            raise ValueError("git source is not available yet")
     except ValueError as exc:
         flash(str(exc), "error")
         return redirect(url_for("index"))
@@ -414,13 +457,18 @@ def create_cluster_form():
     with closing(db()) as conn, conn:
         cursor = conn.execute(
             "INSERT INTO clusters "
-            "(name, workers, image, ovn_image, status, created_at, expires_at) "
-            "VALUES (?, ?, ?, ?, 'creating', ?, ?)",
+            "(name, workers, image, ovn_image, source_type, patch_name, "
+            "patch_sha256, base_sha, status, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?)",
             (
                 name,
                 workers,
                 image,
                 ovn_image,
+                source_type,
+                patch_name,
+                patch_sha256,
+                base_sha,
                 common.utc_now(),
                 common.utc_after(ttl_hours),
             ),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -88,6 +89,71 @@ def validate_ovn_image(value: str | None) -> str:
                     "ovn image registry must be one of: " + ", ".join(allowed)
                 )
     return image
+
+
+SOURCE_TYPES = ("image", "patch", "git")
+GIT_URL_RE = re.compile(r"^https://(github\.com|gitlab\.com)/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+MAX_PATCH_BYTES = 2 * 1024 * 1024
+
+
+def validate_source_type(value: str | None) -> str:
+    source_type = (value or "image").strip().lower()
+    if source_type not in SOURCE_TYPES:
+        raise ValueError("source must be one of: " + ", ".join(SOURCE_TYPES))
+    return source_type
+
+
+def validate_git_url(value: str | None) -> str:
+    url = (value or "").strip().rstrip("/")
+    if url.endswith(".git"):
+        url = url[: -len(".git")]
+    if not GIT_URL_RE.fullmatch(url):
+        raise ValueError(
+            "git source must be a public https://github.com or https://gitlab.com repo"
+        )
+    return url
+
+
+def validate_git_ref(value: str | None) -> str:
+    ref = (value or "").strip()
+    if not ref:
+        raise ValueError("branch or tag is required for a git source")
+    if not GIT_REF_RE.fullmatch(ref) or ".." in ref:
+        raise ValueError("branch or tag contains invalid characters")
+    return ref
+
+
+def validate_base_sha(value: str | None) -> str:
+    sha = (value or "").strip().lower()
+    if not sha:
+        return ""
+    if not SHA_RE.fullmatch(sha):
+        raise ValueError("base commit must be a 7-40 character git SHA")
+    return sha
+
+
+PATCH_NAME_RE = re.compile(r"^[a-f0-9]{32}\.patch$")
+
+
+def validate_patch_name(value: str | None) -> str:
+    name = (value or "").strip()
+    if not PATCH_NAME_RE.fullmatch(name):
+        raise ValueError("patch file name is invalid")
+    return name
+
+
+def validate_patch(data: bytes, max_bytes: int = MAX_PATCH_BYTES) -> str:
+    """Validate an uploaded patch and return its sha256."""
+    if not data:
+        raise ValueError("patch file is empty")
+    if len(data) > max_bytes:
+        raise ValueError(f"patch file exceeds {max_bytes // (1024 * 1024)} MiB")
+    text = data.decode("utf-8", errors="replace")
+    if "diff --git" not in text and not text.lstrip().startswith("--- "):
+        raise ValueError("file does not look like a git patch")
+    return hashlib.sha256(data).hexdigest()
 
 
 def utc_now() -> str:
