@@ -98,6 +98,38 @@ class PortalAccessTests(unittest.TestCase):
         self.assertEqual(row["ovn_image"], "")
         self.assertTrue((self.app_module.DATA / "uploads" / row["patch_name"]).is_file())
 
+    def test_create_git_pr_without_login(self):
+        def fake_agent(method, path, payload=None, timeout=30):
+            if path == "/clusters":
+                return 200, {"clusters": []}
+            return 0, {}
+
+        data = {
+            "name": "git-create",
+            "workers": "0",
+            "ttl_hours": "24",
+            "image": "kindest/node:v1.34.0",
+            "source_type": "git",
+            "git_url": "",
+            "git_ref": "https://github.com/example/ovn-kubernetes/pull/321",
+        }
+        with patch.object(self.app_module, "agent_request", side_effect=fake_agent):
+            with patch.object(self.app_module.EXECUTOR, "submit", return_value=None):
+                response = self.client.post(
+                    "/clusters", data=data, content_type="multipart/form-data"
+                )
+
+        self.assertEqual(response.status_code, 302)
+        with closing(self.app_module.db()) as conn:
+            row = conn.execute(
+                "SELECT source_type, git_url, git_ref FROM clusters "
+                "WHERE name = 'git-create'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["source_type"], "git")
+        self.assertEqual(row["git_url"], "https://github.com/example/ovn-kubernetes")
+        self.assertEqual(row["git_ref"], "pull/321/head")
+
     def test_dashboard_shows_ovn_image(self):
         with closing(self.app_module.db()) as conn, conn:
             conn.execute(

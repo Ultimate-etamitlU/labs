@@ -93,6 +93,26 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 common.validate_git_ref(value)
 
+    def test_pr_url(self):
+        self.assertEqual(
+            common.parse_pr_url("https://github.com/example/ovn-kubernetes/pull/123"),
+            ("https://github.com/example/ovn-kubernetes", "pull/123/head"),
+        )
+        self.assertEqual(
+            common.parse_pr_url(
+                "https://gitlab.com/example/ovn-kubernetes/merge_requests/7"
+            ),
+            ("https://gitlab.com/example/ovn-kubernetes", "merge-requests/7/head"),
+        )
+        self.assertIsNone(common.parse_pr_url("fix/branch"))
+        self.assertIsNone(common.parse_pr_url("https://example.com/x/pull/1"))
+
+    def test_pr_ref(self):
+        self.assertEqual(common.validate_git_ref("pull/12/head"), "pull/12/head")
+        self.assertEqual(
+            common.validate_git_ref("merge-requests/3/head"), "merge-requests/3/head"
+        )
+
     def test_base_sha(self):
         self.assertEqual(common.validate_base_sha(""), "")
         self.assertEqual(common.validate_base_sha("ABC1234"), "abc1234")

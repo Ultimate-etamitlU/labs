@@ -85,7 +85,7 @@ The kubeconfig is rewritten to use the host's public address and `tls-server-nam
 
 ### Deploying OVN-Kubernetes with your code
 
-The create form has an optional OVN-Kubernetes source with two modes.
+The create form has an optional OVN-Kubernetes source with three modes.
 
 **Prebuilt image** — paste an image reference. The agent creates the kind
 cluster, then runs the upstream `contrib/kind.sh --deploy` from a cached public

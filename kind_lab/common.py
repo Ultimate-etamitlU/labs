@@ -94,6 +94,7 @@ def validate_ovn_image(value: str | None) -> str:
 SOURCE_TYPES = ("image", "patch", "git")
 GIT_URL_RE = re.compile(r"^https://(github\.com|gitlab\.com)/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+PR_REF_RE = re.compile(r"^(pull|merge-requests)/[0-9]{1,7}/head$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 MAX_PATCH_BYTES = 2 * 1024 * 1024
 
@@ -103,6 +104,24 @@ def validate_source_type(value: str | None) -> str:
     if source_type not in SOURCE_TYPES:
         raise ValueError("source must be one of: " + ", ".join(SOURCE_TYPES))
     return source_type
+
+
+PR_URL_RE = re.compile(
+    r"^https://(github\.com|gitlab\.com)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)"
+    r"/(pull|merge_requests)/([0-9]{1,7})/?$"
+)
+
+
+def parse_pr_url(value: str | None) -> tuple[str, str] | None:
+    """Convert a GitHub/GitLab PR or MR URL into (repo url, fetch ref)."""
+    match = PR_URL_RE.fullmatch((value or "").strip())
+    if not match:
+        return None
+    host, owner, repo, kind, number = match.groups()
+    repo_url = f"https://{host}/{owner}/{repo}"
+    if host == "github.com":
+        return repo_url, f"pull/{number}/head"
+    return repo_url, f"merge-requests/{number}/head"
 
 
 def validate_git_url(value: str | None) -> str:
@@ -120,6 +139,8 @@ def validate_git_ref(value: str | None) -> str:
     ref = (value or "").strip()
     if not ref:
         raise ValueError("branch or tag is required for a git source")
+    if PR_REF_RE.fullmatch(ref):
+        return ref
     if not GIT_REF_RE.fullmatch(ref) or ".." in ref:
         raise ValueError("branch or tag contains invalid characters")
     return ref

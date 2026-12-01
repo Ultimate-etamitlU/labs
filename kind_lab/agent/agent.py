@@ -147,6 +147,9 @@ def _parse_source(payload: dict) -> dict:
     elif source["type"] == "patch":
         common.validate_base_sha(source.get("base_sha"))
         common.validate_patch_name(source.get("patch_name"))
+    elif source["type"] == "git":
+        source["url"] = common.validate_git_url(source.get("url"))
+        source["ref"] = common.validate_git_ref(source.get("ref"))
     return source
 
 
@@ -559,7 +562,75 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
         return image, {"type": "image", "image": image}
 
     if source_type == "git":
-        raise ValueError("git source is not available yet")
+        url = common.validate_git_url(source.get("url"))
+        ref = common.validate_git_ref(source.get("ref"))
+        repo, repo_sha = _ensure_ovn_repo()
+        build_log = cluster_dir / "build.log"
+        rc = _run_logged(
+            [GIT_BIN, "-C", str(repo), "fetch", "--depth", "1", url, ref],
+            build_log,
+            timeout=900,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"git fetch of {url} {ref} failed (exit {rc}); see {build_log}"
+            )
+        rc, out, err = _run_capture(
+            [GIT_BIN, "-C", str(repo), "rev-parse", "FETCH_HEAD"], timeout=30
+        )
+        if rc != 0:
+            raise RuntimeError((err or out).strip() or "cannot resolve fetched commit")
+        commit = out.strip()
+
+        worktree = BUILD_ROOT / name
+        shutil.rmtree(worktree, ignore_errors=True)
+        _run_capture([GIT_BIN, "-C", str(repo), "worktree", "prune"], timeout=60)
+        rc = _run_logged(
+            [
+                GIT_BIN,
+                "-C",
+                str(repo),
+                "worktree",
+                "add",
+                "--detach",
+                str(worktree),
+                commit,
+            ],
+            build_log,
+            timeout=300,
+        )
+        if rc != 0:
+            raise RuntimeError(f"worktree create failed (exit {rc}); see {build_log}")
+
+        image = (
+            f"{REGISTRY_HOST_REF}/ovn-daemonset-{OVN_IMAGE_FAMILY}"
+            f":branch-{commit[:12]}"
+        )
+        if not _image_in_registry(image):
+            rc, _, _ = _run_capture(
+                [PODMAN_BIN, "image", "exists", image], timeout=60
+            )
+            if rc != 0:
+                legacy = image.replace(
+                    REGISTRY_HOST_REF, f"localhost:{REGISTRY_PORT}", 1
+                )
+                rc, _, _ = _run_capture(
+                    [PODMAN_BIN, "image", "exists", legacy], timeout=60
+                )
+                if rc == 0:
+                    _run_capture([PODMAN_BIN, "tag", legacy, image], timeout=60)
+                else:
+                    _build_ovn_image(worktree, image, cluster_dir)
+            _push_image(image, build_log)
+
+        return image, {
+            "type": "git",
+            "url": url,
+            "ref": ref,
+            "commit": commit,
+            "image": image,
+            "repo_sha": repo_sha,
+        }
 
     # patch
     patch_name = common.validate_patch_name(source.get("patch_name"))
