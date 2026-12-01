@@ -21,7 +21,7 @@ labs/
 │       └── templates/        # Jinja2 templates
 ├── kind_lab/                 # Self-service kind cluster portal
 │   ├── agent/agent.py        # Root-owned localhost provisioner (127.0.0.1:19090)
-│   ├── portal/app.py         # Flask dashboard (:8080, token login)
+│   ├── portal/app.py         # Flask dashboard (:8080, open)
 │   ├── common.py             # Shared validation / kubeconfig helpers
 │   ├── scripts/setup.sh      # Host setup (storage, services, firewall)
 │   └── systemd/              # Agent unit + portal Quadlet

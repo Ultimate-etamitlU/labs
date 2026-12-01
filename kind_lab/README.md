@@ -28,7 +28,7 @@ The web container never receives the Podman socket. Only the localhost agent run
 /kvm/kind-lab/
 ├── src/          # this project
 ├── storage/      # isolated Podman graphroot for kind node images
-├── data/         # portal SQLite DB, kubeconfig staging, tokens
+├── data/         # portal SQLite DB, kubeconfig staging
 ├── config/       # storage.conf, portal.env, agent.token
 └── clusters/     # per-cluster kind config, metadata, and logs
 ```
@@ -48,7 +48,7 @@ mkdir -p /kvm/kind-lab/src
 The setup script:
 
 - creates `/kvm/kind-lab` and SELinux labels for the storage and data subtrees,
-- generates the agent and portal tokens (idempotently),
+- generates the agent token and Flask secret (idempotently),
 - installs the agent systemd unit and the portal Quadlet,
 - builds `localhost/kind-lab-portal:latest`,
 - opens TCP 8080 and 31000-31099 in firewalld,
@@ -56,12 +56,10 @@ The setup script:
 
 Portal URL: `http://<host>:8080`
 
-The portal token is in `/kvm/kind-lab/config/portal.env`.
-
 ## Usage
 
 1. Open the portal URL to view the public cluster dashboard.
-2. To create or delete clusters, sign in with the portal token.
+2. Create, inspect, or delete clusters directly from the dashboard.
 3. Open a cluster’s terminal to run `kubectl` or `oc` commands against that cluster.
 4. Download the kubeconfig when the status becomes `running`.
 5. Delete the cluster when done, or let the lifetime reaper remove it.
@@ -113,18 +111,11 @@ journalctl -u kind-lab-portal -f
 
 The agent API is bound to `127.0.0.1:19090` and requires the bearer token from `/kvm/kind-lab/config/agent.token`.
 
-To change the portal token:
-
-```bash
-vi /kvm/kind-lab/config/portal.env
-systemctl restart kind-lab-portal.service
-```
 
 ## Security notes
 
 - The portal is HTTP-only for lab use. Put it behind an authenticated reverse proxy if exposed beyond the lab network.
-- The dashboard is intentionally public and read-only. Cluster management, logs, kubeconfig downloads, and the API still require the portal token.
+- The dashboard is intentionally open: anyone who can reach the portal can create/delete clusters, read logs, open a terminal, and download kubeconfigs. Expose it only on a trusted lab network.
 - The terminal runs only `kubectl` and `oc` commands, with the selected cluster’s kubeconfig already exported.
-- The portal token is a shared secret; there is no per-user account system in this MVP. Do not hand it out broadly.
 - The agent is deliberately localhost-only. Do not bind it to `0.0.0.0`.
 - kind clusters are development/test clusters. They share the host kernel and are not a substitute for a real OpenShift cluster.

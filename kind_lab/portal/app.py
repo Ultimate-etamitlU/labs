@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 import os
 import sqlite3
@@ -23,7 +22,6 @@ from flask import (
     redirect,
     render_template,
     request,
-    session,
     url_for,
 )
 
@@ -33,15 +31,14 @@ DATA = Path(os.environ.get("PORTAL_DATA", "/data"))
 DB_PATH = DATA / "portal.db"
 AGENT_URL = os.environ.get("AGENT_URL", "http://127.0.0.1:19090").rstrip("/")
 AGENT_TOKEN_FILE = Path(os.environ.get("AGENT_TOKEN_FILE", str(DATA / "agent.token")))
-PORTAL_TOKEN = os.environ.get("PORTAL_TOKEN", "")
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "").strip()
 MAX_CLUSTERS = int(os.environ.get("MAX_CLUSTERS", "3"))
 MAX_TOTAL_WORKERS = int(os.environ.get("MAX_TOTAL_WORKERS", "8"))
 MAX_TTL_HOURS = int(os.environ.get("MAX_TTL_HOURS", "168"))
 
-if not PORTAL_TOKEN or not SECRET_KEY:
-    raise RuntimeError("PORTAL_TOKEN and SECRET_KEY must be set")
+if not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY must be set")
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
@@ -304,58 +301,9 @@ def _reconcile() -> None:
         EXECUTOR.submit(_delete_task, row_id)
 
 
-def _safe_eq(left: str, right: str) -> bool:
-    return bool(left) and bool(right) and hmac.compare_digest(
-        left.encode("utf-8"), right.encode("utf-8")
-    )
-
-
 @app.template_filter("expired")
 def _expired(value: str) -> bool:
     return bool(value) and value <= common.utc_now()
-
-
-@app.before_request
-def require_login():
-    if request.endpoint in {"index", "login", "login_post", "static", "healthz"}:
-        return None
-    if session.get("auth"):
-        return None
-    header = request.headers.get("Authorization", "")
-    if header.startswith("Bearer ") and _safe_eq(header[7:], PORTAL_TOKEN):
-        return None
-    if request.path.startswith("/api/"):
-        return jsonify({"error": "unauthorized"}), 401
-    next_path = request.full_path.rstrip("?")
-    return redirect(url_for("login", next=next_path))
-
-
-@app.get("/login")
-def login():
-    if session.get("auth"):
-        return redirect(url_for("index"))
-    return render_template("login.html")
-
-
-@app.post("/login")
-def login_post():
-    token = request.form.get("token", "")
-    if _safe_eq(token, PORTAL_TOKEN):
-        session.clear()
-        session["auth"] = True
-        session.permanent = True
-        next_path = request.args.get("next", "")
-        if not next_path.startswith("/") or next_path.startswith("//"):
-            next_path = url_for("index")
-        return redirect(next_path)
-    flash("Invalid portal token", "error")
-    return render_template("login.html"), 401
-
-
-@app.post("/logout")
-def logout():
-    session.clear()
-    return redirect(url_for("login"))
 
 
 def agent_clusters() -> dict[str, dict]:

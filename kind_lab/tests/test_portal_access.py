@@ -10,7 +10,6 @@ class PortalAccessTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory()
         os.environ["PORTAL_DATA"] = cls.temp_dir.name
-        os.environ["PORTAL_TOKEN"] = "test-portal-token"
         os.environ["SECRET_KEY"] = "test-secret"
         os.environ["DISABLE_BACKGROUND"] = "1"
 
@@ -26,47 +25,41 @@ class PortalAccessTests(unittest.TestCase):
     def setUp(self):
         self.client = self.app_module.app.test_client()
 
-    def test_dashboard_is_public_and_read_only(self):
+    def test_dashboard_is_open(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Clusters", response.data)
         self.assertIn(b"Total created on this portal", response.data)
         self.assertIn(b"status-dot", response.data)
-        self.assertNotIn(b"New cluster", response.data)
-        self.assertNotIn(b"Kubeconfig", response.data)
-        self.assertNotIn(b"Terminal", response.data)
-        self.assertNotIn(b"Delete", response.data)
-
-    def test_management_actions_require_login(self):
-        response = self.client.post(
-            "/clusters",
-            data={
-                "name": "public-create",
-                "workers": "1",
-                "ttl_hours": "24",
-                "image": "kindest/node:v1.34.0",
-            },
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login", response.headers["Location"])
-
-    def test_authenticated_dashboard_shows_management_controls(self):
-        with closing(self.app_module.db()) as conn, conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO clusters "
-                "(name, workers, image, status, created_at, expires_at) "
-                "VALUES ('dashboard-test', 1, 'kindest/node:v1.34.0', 'running', ?, ?)",
-                (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
-            )
-
-        with self.client.session_transaction() as flask_session:
-            flask_session["auth"] = True
-
-        response = self.client.get("/")
-        self.assertEqual(response.status_code, 200)
         self.assertIn(b"New cluster", response.data)
         self.assertIn(b"Terminal", response.data)
         self.assertNotIn(b"View only", response.data)
+
+    def test_create_without_login(self):
+        def fake_agent(method, path, payload=None, timeout=30):
+            if path == "/clusters":
+                return 200, {"clusters": []}
+            return 0, {}
+
+        with patch.object(self.app_module, "agent_request", side_effect=fake_agent):
+            with patch.object(self.app_module.EXECUTOR, "submit", return_value=None):
+                response = self.client.post(
+                    "/clusters",
+                    data={
+                        "name": "public-create",
+                        "workers": "1",
+                        "ttl_hours": "24",
+                        "image": "kindest/node:v1.34.0",
+                    },
+                )
+
+        self.assertEqual(response.status_code, 302)
+        with closing(self.app_module.db()) as conn:
+            row = conn.execute(
+                "SELECT status FROM clusters WHERE name = 'public-create'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "creating")
 
     def test_dashboard_shows_ovn_image(self):
         with closing(self.app_module.db()) as conn, conn:
@@ -118,12 +111,7 @@ class PortalAccessTests(unittest.TestCase):
         self.assertIn(b"abcdef1", response.data)
         self.assertIn(b"pods ready after nonzero exit", response.data)
 
-    def test_terminal_requires_login(self):
-        response = self.client.get("/clusters/1/terminal")
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login", response.headers["Location"])
-
-    def test_terminal_page_loads_for_authenticated_user(self):
+    def test_terminal_page_loads_without_login(self):
         with closing(self.app_module.db()) as conn, conn:
             cursor = conn.execute(
                 "INSERT INTO clusters "
@@ -132,9 +120,6 @@ class PortalAccessTests(unittest.TestCase):
                 (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
             )
             row_id = cursor.lastrowid
-
-        with self.client.session_transaction() as flask_session:
-            flask_session["auth"] = True
 
         response = self.client.get(f"/clusters/{row_id}/terminal")
         self.assertEqual(response.status_code, 200)
@@ -150,9 +135,6 @@ class PortalAccessTests(unittest.TestCase):
                 (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
             )
             row_id = cursor.lastrowid
-
-        with self.client.session_transaction() as flask_session:
-            flask_session["auth"] = True
 
         with patch.object(
             self.app_module,
@@ -193,15 +175,10 @@ class PortalAccessTests(unittest.TestCase):
         self.assertEqual(row["status"], "running")
         self.assertEqual(row["api_port"], 31000)
 
-    def test_api_requires_token(self):
-        self.assertEqual(self.client.get("/api/clusters").status_code, 401)
-
-        response = self.client.get(
-            "/api/clusters",
-            headers={"Authorization": "Bearer test-portal-token"},
-        )
+    def test_api_is_open(self):
+        response = self.client.get("/api/clusters")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json(), [])
+        self.assertIsInstance(response.get_json(), list)
 
 
 if __name__ == "__main__":
