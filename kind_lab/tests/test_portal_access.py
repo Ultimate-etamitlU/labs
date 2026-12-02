@@ -317,6 +317,29 @@ class PortalAccessTests(unittest.TestCase):
         with closing(self.app_module.db()) as conn, conn:
             conn.execute("DELETE FROM clusters WHERE id = ?", (row_id,))
 
+    def test_logs_text_format(self):
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute(
+                "INSERT INTO clusters "
+                "(name, workers, image, status, created_at, expires_at) "
+                "VALUES ('logs-text-test', 1, 'kindest/node:v1.34.0', 'running', ?, ?)",
+                (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
+            )
+            row_id = conn.execute(
+                "SELECT id FROM clusters WHERE name = 'logs-text-test'"
+            ).fetchone()["id"]
+
+        with patch.object(
+            self.app_module, "agent_request", return_value=(200, "line one\n")
+        ):
+            response = self.client.get(f"/clusters/{row_id}/logs?format=text&lines=20")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.mimetype.startswith("text/plain"))
+        self.assertIn(b"line one", response.data)
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute("DELETE FROM clusters WHERE id = ?", (row_id,))
+
     def test_terminal_page_loads_without_login(self):
         with closing(self.app_module.db()) as conn, conn:
             cursor = conn.execute(
