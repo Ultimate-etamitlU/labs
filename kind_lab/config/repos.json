@@ -13,7 +13,7 @@
       "id": "openshift-ovn-kubernetes",
       "label": "openshift/ovn-kubernetes (downstream)",
       "url": "https://github.com/openshift/ovn-kubernetes",
-      "default_ref": "master",
+      "default_ref": "main",
       "deploy": "kind-sh",
       "image_name": "ovn-daemonset-fedora",
       "build_cmd": "make -C dist/images IMAGE={image} OCI_BIN=podman fedora-image"
@@ -34,7 +34,9 @@
         "doc/crds/reconciler-deployment.yaml",
         "doc/crds/node-slice-controller.yaml"
       ],
-      "image_prefixes": ["ghcr.io/k8snetworkplumbingwg/whereabouts"],
+      "image_prefixes": [
+        "ghcr.io/k8snetworkplumbingwg/whereabouts"
+      ],
       "wait_pods": [
         "kube-system:app=whereabouts",
         "kube-system:app=whereabouts-controller",
@@ -49,21 +51,33 @@
       "deploy": "manifests",
       "image_name": "multus-cni",
       "build_cmd": "podman build -f images/Dockerfile -t {image} .",
-      "manifests": ["deployments/multus-daemonset.yml"],
-      "image_prefixes": ["ghcr.io/k8snetworkplumbingwg/multus-cni"],
-      "wait_pods": ["kube-system:name=multus"]
+      "manifests": [
+        "deployments/multus-daemonset.yml"
+      ],
+      "image_prefixes": [
+        "ghcr.io/k8snetworkplumbingwg/multus-cni"
+      ],
+      "wait_pods": [
+        "kube-system:name=multus"
+      ]
     },
     {
       "id": "ovs-cni",
       "label": "ovs-cni",
       "url": "https://github.com/k8snetworkplumbingwg/ovs-cni",
-      "default_ref": "master",
+      "default_ref": "main",
       "deploy": "manifests",
       "image_name": "ovs-cni-plugin",
       "build_cmd": "make manifests && podman build --build-arg goarch=amd64 -t {image} -f ./cmd/Dockerfile .",
-      "manifests": ["manifests/ovs-cni.yml"],
-      "image_prefixes": ["ghcr.io/k8snetworkplumbingwg/ovs-cni-plugin"],
-      "wait_pods": ["kube-system:app=ovs-cni"]
+      "manifests": [
+        "manifests/ovs-cni.yml"
+      ],
+      "image_prefixes": [
+        "ghcr.io/k8snetworkplumbingwg/ovs-cni-plugin"
+      ],
+      "wait_pods": [
+        "kube-system:app=ovs-cni"
+      ]
     }
   ]
 }
