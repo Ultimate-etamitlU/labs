@@ -68,12 +68,12 @@
       "default_ref": "main",
       "deploy": "manifests",
       "image_name": "ovs-cni-plugin",
-      "build_cmd": "make manifests && podman build --build-arg goarch=amd64 -t {image} -f ./cmd/Dockerfile .",
+      "build_cmd": "hack/get_version.sh > .version && ./hack/build-manifests.sh && podman build --build-arg goarch=amd64 -t {image} -f ./cmd/Dockerfile .",
       "manifests": [
-        "manifests/ovs-cni.yml"
+        "examples/ovs-cni.yml"
       ],
       "image_prefixes": [
-        "ghcr.io/k8snetworkplumbingwg/ovs-cni-plugin"
+        "quay.io/kubevirt/ovs-cni-plugin"
       ],
       "wait_pods": [
         "kube-system:app=ovs-cni"
