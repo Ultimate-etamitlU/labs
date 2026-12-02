@@ -27,8 +27,45 @@ class AgentModuleTests(unittest.TestCase):
             self.assertTrue(hasattr(self.agent, name), name)
 
     def test_source_helpers_defined(self):
-        for name in ("_resolve_source", "_ensure_registry", "deploy_ovn"):
+        for name in (
+            "_resolve_source",
+            "_ensure_registry",
+            "deploy_ovn",
+            "_deploy_manifests",
+            "_ensure_repo",
+        ):
             self.assertTrue(callable(getattr(self.agent, name, None)), name)
+
+    def test_repos_config(self):
+        repos = self.agent.list_repos()
+        ids = {repo["id"] for repo in repos}
+        for expected in (
+            "ovn-kubernetes",
+            "openshift-ovn-kubernetes",
+            "whereabouts",
+            "multus-cni",
+            "ovs-cni",
+        ):
+            self.assertIn(expected, ids)
+        for repo in repos:
+            self.assertTrue(repo["url"].startswith("https://github.com/"))
+            self.assertIn(repo["deploy"], {"kind-sh", "manifests"})
+
+    def test_repo_validation(self):
+        with self.assertRaises(ValueError):
+            self.agent._validate_repo({"id": "Bad", "url": "https://github.com/a/b"})
+        with self.assertRaises(ValueError):
+            self.agent._validate_repo({"id": "ok-repo", "url": "http://github.com/a/b"})
+        entry = self.agent._validate_repo(
+            {
+                "id": "ok-repo",
+                "url": "https://github.com/a/b",
+                "deploy": "manifests",
+                "manifests": ["deploy/x.yml"],
+                "build_cmd": "true",
+            }
+        )
+        self.assertEqual(entry["deploy"], "manifests")
 
 
 if __name__ == "__main__":

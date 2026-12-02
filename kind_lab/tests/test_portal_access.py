@@ -7,6 +7,23 @@ from unittest.mock import patch
 
 
 class PortalAccessTests(unittest.TestCase):
+    REPOS = [
+        {
+            "id": "ovn-kubernetes",
+            "label": "ovn-kubernetes (upstream)",
+            "url": "https://github.com/ovn-kubernetes/ovn-kubernetes",
+            "default_ref": "master",
+            "deploy": "kind-sh",
+        },
+        {
+            "id": "whereabouts",
+            "label": "whereabouts",
+            "url": "https://github.com/k8snetworkplumbingwg/whereabouts",
+            "default_ref": "master",
+            "deploy": "manifests",
+        },
+    ]
+
     @classmethod
     def setUpClass(cls):
         cls.temp_dir = tempfile.TemporaryDirectory()
@@ -66,6 +83,8 @@ class PortalAccessTests(unittest.TestCase):
         def fake_agent(method, path, payload=None, timeout=30):
             if path == "/clusters":
                 return 200, {"clusters": []}
+            if path == "/repos":
+                return 200, {"repos": self.REPOS}
             return 0, {}
 
         patch_data = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
@@ -87,11 +106,12 @@ class PortalAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         with closing(self.app_module.db()) as conn:
             row = conn.execute(
-                "SELECT source_type, patch_name, patch_sha256, base_sha, ovn_image "
-                "FROM clusters WHERE name = 'patch-create'"
+                "SELECT source_type, patch_name, patch_sha256, base_sha, ovn_image, "
+                "repo FROM clusters WHERE name = 'patch-create'"
             ).fetchone()
         self.assertIsNotNone(row)
         self.assertEqual(row["source_type"], "patch")
+        self.assertEqual(row["repo"], "ovn-kubernetes")
         self.assertRegex(row["patch_name"], r"^[a-f0-9]{32}\.patch$")
         self.assertEqual(len(row["patch_sha256"]), 64)
         self.assertEqual(row["base_sha"], "")
@@ -102,6 +122,8 @@ class PortalAccessTests(unittest.TestCase):
         def fake_agent(method, path, payload=None, timeout=30):
             if path == "/clusters":
                 return 200, {"clusters": []}
+            if path == "/repos":
+                return 200, {"repos": self.REPOS}
             return 0, {}
 
         data = {
@@ -129,6 +151,70 @@ class PortalAccessTests(unittest.TestCase):
         self.assertEqual(row["source_type"], "git")
         self.assertEqual(row["git_url"], "https://github.com/example/ovn-kubernetes")
         self.assertEqual(row["git_ref"], "pull/321/head")
+
+    def test_create_plugin_repo_without_login(self):
+        def fake_agent(method, path, payload=None, timeout=30):
+            if path == "/clusters":
+                return 200, {"clusters": []}
+            if path == "/repos":
+                return 200, {"repos": self.REPOS}
+            return 0, {}
+
+        data = {
+            "name": "plugin-create",
+            "workers": "0",
+            "ttl_hours": "24",
+            "image": "kindest/node:v1.34.0",
+            "source_type": "git",
+            "repo": "whereabouts",
+            "git_url": "https://github.com/k8snetworkplumbingwg/whereabouts",
+            "git_ref": "master",
+        }
+        with patch.object(self.app_module, "agent_request", side_effect=fake_agent):
+            with patch.object(self.app_module.EXECUTOR, "submit", return_value=None):
+                response = self.client.post(
+                    "/clusters", data=data, content_type="multipart/form-data"
+                )
+
+        self.assertEqual(response.status_code, 302)
+        with closing(self.app_module.db()) as conn:
+            row = conn.execute(
+                "SELECT repo, source_type FROM clusters WHERE name = 'plugin-create'"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["repo"], "whereabouts")
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute("DELETE FROM clusters WHERE name = 'plugin-create'")
+
+    def test_create_rejects_unknown_repo(self):
+        def fake_agent(method, path, payload=None, timeout=30):
+            if path == "/clusters":
+                return 200, {"clusters": []}
+            if path == "/repos":
+                return 200, {"repos": self.REPOS}
+            return 0, {}
+
+        data = {
+            "name": "bad-repo-create",
+            "workers": "0",
+            "ttl_hours": "24",
+            "image": "kindest/node:v1.34.0",
+            "source_type": "git",
+            "repo": "not-configured",
+            "git_url": "https://github.com/example/ovn-kubernetes",
+            "git_ref": "master",
+        }
+        with patch.object(self.app_module, "agent_request", side_effect=fake_agent):
+            response = self.client.post(
+                "/clusters", data=data, content_type="multipart/form-data"
+            )
+
+        self.assertEqual(response.status_code, 302)
+        with closing(self.app_module.db()) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM clusters WHERE name = 'bad-repo-create'"
+            ).fetchone()
+        self.assertIsNone(row)
 
     def test_dashboard_shows_ovn_image(self):
         with closing(self.app_module.db()) as conn, conn:

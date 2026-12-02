@@ -83,29 +83,53 @@ Portal URL: `http://<host>:8080`
 
 The kubeconfig is rewritten to use the host's public address and `tls-server-name: localhost`, because kind's API server certificate is issued for localhost/127.0.0.1. Set `PUBLIC_HOST` in `/kvm/kind-lab/config/portal.env` if the detected address is wrong, then restart the portal.
 
-### Deploying OVN-Kubernetes with your code
+### Deploying your code
 
-The create form has an optional OVN-Kubernetes source with three modes.
+The create form has an optional source with three modes and a repository
+selector. The repository list is served by the agent from
+`config/repos.json` (host override: `/kvm/kind-lab/config/repos.json`).
 
 **Prebuilt image** — paste an image reference. The agent creates the kind
 cluster, then runs the upstream `contrib/kind.sh --deploy` from a cached public
 checkout with that image. The image must be publicly pullable — the host stores
-no registry credentials.
+no registry credentials. Image mode is only available for repos deployed with
+`kind-sh` (the two ovn-kubernetes repos).
 
-**Patch file** — upload a `git diff` (max 2 MiB). The agent applies it to a
-pinned upstream commit (`master` HEAD by default, or the base SHA you provide),
-builds the ovn-k image, pushes it to a registry running inside the portal's
-Podman storage, and deploys it. Kind nodes pull from that registry, so no image
-is loaded into the nodes.
+**Git branch / PR** — pick a repository, then give a branch name or a full
+GitHub/GitLab PR/MR URL. The agent fetches that ref from the public repo (no
+credentials), builds an image from the checked-out tree, pushes it to the
+internal registry, and deploys it. Fork branches and PRs work the same way;
+paste the fork's PR URL.
 
-- Built images are tagged `localhost:5000/ovn-daemonset-<family>:patch-<sha12>`
-  and reused for identical patches.
-- `meta.json` records the base commit, patch SHA-256, built image, and repo
-  revision.
+Built images are pushed to a registry running inside the portal's Podman
+storage. Kind nodes pull from that registry, so no image is loaded into the
+nodes.
 
-- First deploy clones `https://github.com/ovn-kubernetes/ovn-kubernetes` into
-  `/kvm/kind-lab/cache/ovn-kubernetes` and records the commit in the cluster's
-  `meta.json`.
+- Built images are tagged `127.0.0.1:5000/<image>:<branch|patch>-<sha12>` and
+  reused for identical source revisions.
+- `meta.json` records the repository, source URL/ref, commit, patch SHA-256,
+  built image, and repo revision.
+- Each repository is cloned into `/kvm/kind-lab/cache/<repo-id>` on first use.
+
+### Supported repositories
+
+`config/repos.json` ships entries for:
+
+| id | deploy mode | notes |
+|---|---|---|
+| `ovn-kubernetes` | `kind-sh` | full CNI deploy via `contrib/kind.sh` |
+| `openshift-ovn-kubernetes` | `kind-sh` | downstream fork, same flow |
+| `whereabouts` | `manifests` | runs on a vanilla kind cluster |
+| `multus-cni` | `manifests` | runs on a vanilla kind cluster |
+| `ovs-cni` | `manifests` | runs on a vanilla kind cluster |
+
+`kind-sh` repos replace the cluster CNI. `manifests` repos build the plugin
+image, render the repo's manifests with that image, `kubectl apply` them, and
+wait for the configured pod selectors. To add a repository, add an entry with
+`id`, `label`, `url`, `default_ref`, `deploy`, `image_name`, `build_cmd`, and —
+for `manifests` mode — `manifests`, `image_prefixes`, and `wait_pods`. The build
+command may use the `{image}` placeholder.
+
 - Build and deploy output go to `/kvm/kind-lab/clusters/<name>/build.log` and
   `deploy.log`; the Logs view shows them together with the create log.
 - The dashboard follows the cluster through `creating` → `deploying` →

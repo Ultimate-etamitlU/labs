@@ -146,6 +146,19 @@ def validate_git_ref(value: str | None) -> str:
     return ref
 
 
+REPO_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
+
+
+def validate_repo(value: str | None) -> str:
+    """Validate a configured repository id (see config/repos.json)."""
+    repo = (value or "").strip()
+    if not repo:
+        return ""
+    if not REPO_ID_RE.fullmatch(repo):
+        raise ValueError("repository id is invalid")
+    return repo
+
+
 def validate_base_sha(value: str | None) -> str:
     sha = (value or "").strip().lower()
     if not sha:
