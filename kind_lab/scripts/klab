@@ -164,7 +164,7 @@ cmd_logs() {
   need_name "${1:-}"
   local id
   id=$(row_id "$1")
-  curl -sS "$PORTAL/clusters/$id/logs?lines=${2:-200}"
+  curl -sS "$PORTAL/clusters/$id/logs?format=text&lines=${2:-200}"
 }
 
 command="${1:-}"

@@ -623,10 +623,16 @@ def cluster_logs(row_id: int):
     row = row_by_id(row_id)
     if row is None:
         abort(404)
+    try:
+        lines = max(10, min(int(request.args.get("lines", "500")), 2000))
+    except ValueError:
+        lines = 500
     status, payload = agent_request(
-        "GET", f"/clusters/{row['name']}/logs?lines=500", timeout=15
+        "GET", f"/clusters/{row['name']}/logs?lines={lines}", timeout=15
     )
     text = payload if isinstance(payload, str) else json.dumps(payload, indent=2)
+    if request.args.get("format") == "text":
+        return Response(text, mimetype="text/plain; charset=utf-8")
     return render_template(
         "logs.html", cluster=row, logs=text, ok=status == 200
     )
