@@ -121,22 +121,15 @@ nodes.
 | `openshift-ovn-kubernetes` | `kind-sh` | downstream fork, same flow |
 | `whereabouts` | `manifests` | runs on a vanilla kind cluster |
 | `multus-cni` | `manifests` | runs on a vanilla kind cluster |
-| `ovs-cni` | `manifests` | custom kind node image with OVS + multus prerequisite |
 
 `kind-sh` repos replace the cluster CNI. `manifests` repos build the plugin
 image, render the repo's manifests with that image, `kubectl apply` them, and
 wait for the configured pod selectors.
 
-`ovs-cni` needs more than a vanilla node: its entry also sets
-`node_image_cmd` (builds a custom kind node image from `cluster/kind-node/`),
-`post_create` (starts OVS inside every node with `ovs-ctl`), and
-`prerequisites` (applies multus before the plugin manifests).
-
 To add a repository, add an entry with `id`, `label`, `url`, `default_ref`,
 `deploy`, `image_name`, `build_cmd`, and — for `manifests` mode — `manifests`,
-`image_prefixes`, and `wait_pods`. Optional keys: `node_image_cmd` /
-`node_image_name`, `post_create`, and `prerequisites`. Build commands may use
-the `{image}` (and, for node images, `{node_image}`) placeholders.
+`image_prefixes`, and `wait_pods`. The build command may use the `{image}`
+placeholder.
 
 - The cluster **Rebuild** button re-runs the same source against the existing
   cluster: rebuild the image (skipped when the revision is already in the

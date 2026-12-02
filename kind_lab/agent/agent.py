@@ -273,27 +273,6 @@ def _validate_repo(entry: dict) -> dict:
             f"{OVN_IMAGE_FAMILY}-image"
         )
     repo["build_cmd"] = build_cmd
-    repo["post_create"] = [
-        str(command).strip()
-        for command in repo.get("post_create") or []
-        if str(command).strip()
-    ]
-    node_image_cmd = str(repo.get("node_image_cmd") or "").strip()
-    if node_image_cmd:
-        repo["node_image_cmd"] = node_image_cmd
-        node_image_name = str(
-            repo.get("node_image_name") or f"kind-lab-node-{repo['id']}"
-        )
-        if not REPO_IMAGE_RE.fullmatch(node_image_name):
-            raise ValueError(f"invalid node image name: {node_image_name}")
-        repo["node_image_name"] = node_image_name
-    prerequisites = [
-        str(url).strip() for url in repo.get("prerequisites") or [] if str(url).strip()
-    ]
-    for url in prerequisites:
-        if not url.startswith("https://"):
-            raise ValueError(f"prerequisite must be an https URL: {url}")
-    repo["prerequisites"] = prerequisites
     if repo["deploy"] == "manifests":
         manifests = [_clean_rel_path(path) for path in repo.get("manifests") or []]
         if not manifests:
@@ -694,102 +673,6 @@ def _build_context(worktree: Path, name: str) -> Path:
     return context
 
 
-def _prepare_node_image(
-    payload: dict, name: str, cluster_dir: Path, repo_spec: dict
-) -> str:
-    """Build the repository's custom kind node image for this source revision.
-
-    Repositories such as ovs-cni need a node image with extra packages (OVS)
-    before the cluster exists, so this runs ahead of kind create.
-    """
-    source = payload.get("source") or {}
-    source_type = common.validate_source_type(source.get("type"))
-    if source_type == "image":
-        raise ValueError("prebuilt image sources cannot provide a custom node image")
-    repo, repo_sha = _ensure_repo(repo_spec)
-    log = cluster_dir / "build.log"
-    worktree = BUILD_ROOT / f"{name}-node"
-    shutil.rmtree(worktree, ignore_errors=True)
-    _run_capture([GIT_BIN, "-C", str(repo), "worktree", "prune"], timeout=60)
-
-    patch_path = None
-    if source_type == "patch":
-        patch_name = common.validate_patch_name(source.get("patch_name"))
-        patch_path = (UPLOAD_ROOT / patch_name).resolve()
-        if UPLOAD_ROOT.resolve() not in patch_path.parents or not patch_path.is_file():
-            raise ValueError("patch file not found")
-        commit = _resolve_commit(
-            repo,
-            common.validate_base_sha(source.get("base_sha")) or repo_sha,
-            log,
-        )
-    else:
-        url = common.validate_git_url(source.get("url"))
-        ref = common.validate_git_ref(source.get("ref"))
-        rc = _run_logged(
-            [GIT_BIN, "-C", str(repo), "fetch", "--depth", "1", url, ref],
-            log,
-            timeout=900,
-        )
-        if rc != 0:
-            raise RuntimeError(
-                f"git fetch of {url} {ref} failed (exit {rc}); see {log}"
-            )
-        rc, out, err = _run_capture(
-            [GIT_BIN, "-C", str(repo), "rev-parse", "FETCH_HEAD"], timeout=30
-        )
-        if rc != 0:
-            raise RuntimeError((err or out).strip() or "cannot resolve fetched commit")
-        commit = out.strip()
-
-    rc = _run_logged(
-        [
-            GIT_BIN,
-            "-C",
-            str(repo),
-            "worktree",
-            "add",
-            "--detach",
-            str(worktree),
-            commit,
-        ],
-        log,
-        timeout=300,
-    )
-    if rc != 0:
-        raise RuntimeError(f"worktree create failed (exit {rc}); see {log}")
-    if patch_path is not None:
-        rc = _run_logged(
-            [GIT_BIN, "-C", str(worktree), "apply", str(patch_path)],
-            log,
-            timeout=120,
-        )
-        if rc != 0:
-            raise RuntimeError(
-                f"patch does not apply to {commit} (exit {rc}); see {log}"
-            )
-
-    context = _build_context(worktree, f"{name}-node")
-    # Unqualified names are normalised to docker.io/library and kind tries to
-    # pull them; a localhost/ reference resolves to the local podman store.
-    image = f"localhost/{repo_spec['node_image_name']}:{commit[:12]}"
-    rc, _, _ = _run_capture([PODMAN_BIN, "image", "exists", image], timeout=60)
-    if rc == 0:
-        return image
-    command = repo_spec["node_image_cmd"].format(
-        node_image=image, image=image
-    )
-    rc = _run_logged(
-        [BASH_BIN, "-c", command],
-        log,
-        timeout=OVN_BUILD_TIMEOUT,
-        cwd=context,
-    )
-    if rc != 0:
-        raise RuntimeError(f"node image build failed (exit {rc}); see {log}")
-    return image
-
-
 def _build_dir(worktree: Path, name: str, repo_spec: dict) -> Path:
     if repo_spec["deploy"] == "manifests":
         return _build_context(worktree, name)
@@ -825,29 +708,6 @@ def _deploy_manifests(
     log = cluster_dir / "deploy.log"
     rendered_dir = cluster_dir / "rendered"
     rendered_dir.mkdir(exist_ok=True)
-    for index, url in enumerate(repo_spec.get("prerequisites") or []):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                text = response.read().decode("utf-8")
-        except OSError as exc:
-            raise RuntimeError(f"cannot fetch prerequisite {url}: {exc}")
-        rendered = rendered_dir / f"prerequisite-{index}.yaml"
-        rendered.write_text(text, encoding="utf-8")
-        rc = _run_logged(
-            [
-                KUBECTL_BIN,
-                "--kubeconfig",
-                str(kubeconfig),
-                "apply",
-                "-f",
-                str(rendered),
-            ],
-            log,
-            timeout=600,
-        )
-        if rc != 0:
-            raise RuntimeError(f"prerequisite apply failed for {url}; see {log}")
-
     prefixes = repo_spec.get("image_prefixes") or []
     for rel in repo_spec["manifests"]:
         source = worktree / rel
@@ -1161,10 +1021,6 @@ def create_cluster(payload: dict) -> dict:
         _write_meta(cluster_dir, meta)
 
         try:
-            if source and repo_spec.get("node_image_cmd"):
-                image = _prepare_node_image(payload, name, cluster_dir, repo_spec)
-                meta["node_image"] = image
-                _write_meta(cluster_dir, meta)
             rc = _run_logged(
                 [
                     KIND_BIN,
@@ -1188,26 +1044,6 @@ def create_cluster(payload: dict) -> dict:
                 raise RuntimeError(
                     f"kind create failed (exit {rc}); see {cluster_dir / 'create.log'}"
                 )
-
-            if source and repo_spec.get("post_create"):
-                for node in _kind_nodes(name):
-                    for command in repo_spec["post_create"]:
-                        rc = _run_logged(
-                            [
-                                PODMAN_BIN,
-                                "exec",
-                                node,
-                                "sh",
-                                "-c",
-                                command,
-                            ],
-                            cluster_dir / "create.log",
-                            timeout=300,
-                        )
-                        if rc != 0:
-                            raise RuntimeError(
-                                f"post-create command failed on {node}: {command}"
-                            )
 
             if source:
                 local_registry = source.get("type") != "image"
@@ -1372,7 +1208,7 @@ def delete_cluster(name: str) -> dict:
             _run_capture(
                 [GIT_BIN, "-C", str(repo_dir), "worktree", "prune"], timeout=60
             )
-        for suffix in ("-src", "-node", "-node-src"):
+        for suffix in ("-src",):
             shutil.rmtree(BUILD_ROOT / f"{name}{suffix}", ignore_errors=True)
         shutil.rmtree(cluster_dir, ignore_errors=True)
         return {"name": name, "deleted": True}

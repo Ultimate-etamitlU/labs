@@ -60,32 +60,6 @@
       "wait_pods": [
         "kube-system:name=multus"
       ]
-    },
-    {
-      "id": "ovs-cni",
-      "label": "ovs-cni",
-      "url": "https://github.com/k8snetworkplumbingwg/ovs-cni",
-      "default_ref": "main",
-      "deploy": "manifests",
-      "image_name": "ovs-cni-plugin",
-      "build_cmd": "hack/get_version.sh > .version && ./hack/build-manifests.sh && podman build --build-arg goarch=amd64 -t {image} -f ./cmd/Dockerfile .",
-      "manifests": [
-        "examples/ovs-cni.yml"
-      ],
-      "image_prefixes": [
-        "quay.io/kubevirt/ovs-cni-plugin"
-      ],
-      "wait_pods": [
-        "kube-system:app=ovs-cni"
-      ],
-      "node_image_name": "kind-lab-node-ovs-cni",
-      "node_image_cmd": "podman build -t {node_image} cluster/kind-node/",
-      "post_create": [
-        "/usr/share/openvswitch/scripts/ovs-ctl start --system-id=random"
-      ],
-      "prerequisites": [
-        "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/v4.0.1/deployments/multus-daemonset.yml"
-      ]
     }
   ]
 }
