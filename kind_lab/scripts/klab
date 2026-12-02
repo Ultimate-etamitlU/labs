@@ -21,6 +21,7 @@ Commands:
 create options:
   --repo ID        Repository id (default ovn-kubernetes)
   --ref REF        Branch/tag (default: repository default)
+  --url URL        Git repo URL override (e.g. a fork)
   --pr URL         GitHub/GitLab PR or MR URL (git source)
   --patch FILE     Patch file to apply (patch source)
   --base SHA       Base commit for the patch
@@ -73,12 +74,13 @@ for r in json.load(sys.stdin):
 
 cmd_create() {
   local name="" repo="" ref="" pr="" patch="" base="" image="" workers="1" ttl="24"
-  local node_image=""
+  local node_image="" url=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --name) name="$2"; shift 2 ;;
       --repo) repo="$2"; shift 2 ;;
       --ref) ref="$2"; shift 2 ;;
+      --url) url="$2"; shift 2 ;;
       --pr) pr="$2"; shift 2 ;;
       --patch) patch="$2"; shift 2 ;;
       --base) base="$2"; shift 2 ;;
@@ -109,7 +111,19 @@ cmd_create() {
       args+=(-F "git_ref=$pr")
     else
       [ -n "$ref" ] || { echo "--ref or --pr required for git source" >&2; exit 2; }
-      args+=(-F "git_ref=$ref")
+      if [ -z "$url" ]; then
+        url=$(curl -sS "$PORTAL/api/repos" | python3 -c '
+import json, sys
+repo_id = sys.argv[1] or "ovn-kubernetes"
+for item in json.load(sys.stdin):
+    if item["id"] == repo_id:
+        print(item["url"])
+        break
+else:
+    sys.exit(4)
+' "$repo") || { echo "unknown repository: ${repo:-ovn-kubernetes}" >&2; exit 2; }
+      fi
+      args+=(-F "git_ref=$ref" -F "git_url=$url")
     fi
   fi
 
