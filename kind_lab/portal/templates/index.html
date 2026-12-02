@@ -46,6 +46,13 @@
         <option value="git">Git branch / PR</option>
       </select>
     </label>
+    <label data-source="patch git">Repository
+      <select name="repo" id="repo-select">
+        {% for repo in repos %}
+        <option value="{{ repo.id }}" data-url="{{ repo.url }}" data-ref="{{ repo.default_ref }}">{{ repo.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
     <label data-source="image">OVN-Kubernetes image (optional)
       <input name="ovn_image" placeholder="quay.io/org/ovn-kubernetes:tag">
     </label>
@@ -56,7 +63,7 @@
       <input name="base_sha" placeholder="upstream master SHA">
     </label>
     <label data-source="git">Git repository URL
-      <input name="git_url" placeholder="https://github.com/you/ovn-kubernetes">
+      <input name="git_url" id="git-url" placeholder="https://github.com/you/ovn-kubernetes">
     </label>
     <label data-source="git">Branch or PR URL
       <input name="git_ref" placeholder="fix/branch or https://github.com/o/r/pull/123">
@@ -66,12 +73,25 @@
   <p class="muted small">Limits: {{ limits.clusters }} clusters, {{ limits.workers }} total workers, {{ limits.ttl }} hours maximum lifetime.</p>
   <script>
     const sourceSelect = document.getElementById('source-type');
+    const repoSelect = document.getElementById('repo-select');
+    const gitUrl = document.getElementById('git-url');
     function syncSourceFields() {
       document.querySelectorAll('[data-source]').forEach((el) => {
-        el.style.display = el.dataset.source === sourceSelect.value ? '' : 'none';
+        const visible = el.dataset.source.split(' ').includes(sourceSelect.value);
+        el.style.display = visible ? '' : 'none';
       });
+      if (sourceSelect.value === 'git' && repoSelect && gitUrl && !gitUrl.value.trim()) {
+        const option = repoSelect.selectedOptions[0];
+        if (option && option.dataset.url) gitUrl.value = option.dataset.url;
+      }
     }
     sourceSelect.addEventListener('change', syncSourceFields);
+    if (repoSelect) {
+      repoSelect.addEventListener('change', () => {
+        const option = repoSelect.selectedOptions[0];
+        if (option && option.dataset.url) gitUrl.value = option.dataset.url;
+      });
+    }
     syncSourceFields();
   </script>
 </section>
@@ -97,6 +117,7 @@
         <tr>
           <td><strong>{{ cluster.name }}</strong>
             {% if cluster.ovn_image %}<div class="muted small">{{ cluster.ovn_image }}</div>{% endif %}
+            {% if cluster.repo %}<div class="muted small">repo {{ cluster.repo }}</div>{% endif %}
             {% if cluster.source_type == 'patch' and cluster.patch_sha %}<div class="muted small">patch {{ cluster.patch_sha }}</div>{% endif %}
             {% if cluster.source_type == 'git' and cluster.git_commit %}<div class="muted small">git {{ cluster.git_commit }}</div>{% endif %}
             {% if cluster.ovn_repo %}<div class="muted small">ovn-k {{ cluster.ovn_repo }}</div>{% endif %}

@@ -49,6 +49,12 @@ OVN_REPO_DIR = CACHE_ROOT / "ovn-kubernetes"
 OVN_DEPLOY_TIMEOUT = int(os.environ.get("OVN_DEPLOY_TIMEOUT", "1800"))
 OVN_BUILD_TIMEOUT = int(os.environ.get("OVN_BUILD_TIMEOUT", "1800"))
 OVN_IMAGE_FAMILY = os.environ.get("OVN_IMAGE_FAMILY", "fedora")
+REPO_CONFIG_PATH = Path(
+    os.environ.get("KIND_LAB_REPOS", str(ROOT / "config" / "repos.json"))
+)
+PACKAGE_REPO_CONFIG = Path(__file__).resolve().parent.parent / "config" / "repos.json"
+DEFAULT_REPO_ID = os.environ.get("DEFAULT_REPO_ID", "ovn-kubernetes")
+REPO_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 REGISTRY_NAME = os.environ.get("REGISTRY_NAME", "kind-lab-registry")
 REGISTRY_PORT = int(os.environ.get("REGISTRY_PORT", "5000"))
 REGISTRY_IMAGE = os.environ.get("REGISTRY_IMAGE", "docker.io/library/registry:2")
@@ -217,13 +223,126 @@ def _kind_config(workers: int, api_port: int) -> str:
     )
 
 
-def _ensure_ovn_repo() -> tuple[Path, str]:
-    """Clone or refresh the public ovn-kubernetes checkout used for deploys."""
+def _default_repos() -> list[dict]:
+    return [
+        {
+            "id": DEFAULT_REPO_ID,
+            "label": "ovn-kubernetes (upstream)",
+            "url": OVN_REPO_URL.removesuffix(".git"),
+            "default_ref": OVN_REPO_BRANCH,
+            "deploy": "kind-sh",
+            "image_name": f"ovn-daemonset-{OVN_IMAGE_FAMILY}",
+            "build_cmd": (
+                "make -C dist/images IMAGE={image} OCI_BIN=podman "
+                f"{OVN_IMAGE_FAMILY}-image"
+            ),
+        }
+    ]
+
+
+def _clean_rel_path(value: str) -> str:
+    path = str(value or "").strip()
+    if not path or Path(path).is_absolute() or ".." in Path(path).parts:
+        raise ValueError(f"invalid repository manifest path: {path!r}")
+    return path
+
+
+def _validate_repo(entry: dict) -> dict:
+    if not isinstance(entry, dict):
+        raise ValueError("repository entry must be an object")
+    repo = dict(entry)
+    repo["id"] = common.validate_repo(repo.get("id"))
+    if not repo["id"]:
+        raise ValueError("repository id is required")
+    repo["label"] = str(repo.get("label") or repo["id"])
+    repo["url"] = common.validate_git_url(repo.get("url"))
+    repo["default_ref"] = common.validate_git_ref(repo.get("default_ref") or "master")
+    repo["deploy"] = str(repo.get("deploy") or "kind-sh")
+    if repo["deploy"] not in {"kind-sh", "manifests"}:
+        raise ValueError(f"unsupported deploy mode: {repo['deploy']}")
+    image_name = str(repo.get("image_name") or repo["id"])
+    if not REPO_IMAGE_RE.fullmatch(image_name):
+        raise ValueError(f"invalid image name: {image_name}")
+    repo["image_name"] = image_name
+    build_cmd = str(repo.get("build_cmd") or "")
+    if not build_cmd:
+        if repo["deploy"] != "kind-sh":
+            raise ValueError(f"repository {repo['id']} has no build command")
+        build_cmd = (
+            "make -C dist/images IMAGE={image} OCI_BIN=podman "
+            f"{OVN_IMAGE_FAMILY}-image"
+        )
+    repo["build_cmd"] = build_cmd
+    if repo["deploy"] == "manifests":
+        manifests = [_clean_rel_path(path) for path in repo.get("manifests") or []]
+        if not manifests:
+            raise ValueError(f"repository {repo['id']} has no manifests")
+        repo["manifests"] = manifests
+        repo["image_prefixes"] = [
+            str(prefix).strip().rstrip(":/")
+            for prefix in repo.get("image_prefixes") or []
+            if str(prefix).strip()
+        ]
+        repo["wait_pods"] = [
+            str(selector).strip()
+            for selector in repo.get("wait_pods") or []
+            if str(selector).strip()
+        ]
+    return repo
+
+
+def _load_repos() -> list[dict]:
+    path = REPO_CONFIG_PATH if REPO_CONFIG_PATH.is_file() else PACKAGE_REPO_CONFIG
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"cannot read repository config {path}: {exc}")
+        entries = data.get("repos") if isinstance(data, dict) else data
+    else:
+        entries = _default_repos()
+    repos = [_validate_repo(entry) for entry in entries or []]
+    if not repos:
+        raise RuntimeError("repository config lists no repositories")
+    ids = [repo["id"] for repo in repos]
+    if len(ids) != len(set(ids)):
+        raise RuntimeError("repository config contains duplicate ids")
+    return repos
+
+
+def list_repos() -> list[dict]:
+    return [
+        {
+            "id": repo["id"],
+            "label": repo["label"],
+            "url": repo["url"],
+            "default_ref": repo["default_ref"],
+            "deploy": repo["deploy"],
+        }
+        for repo in _load_repos()
+    ]
+
+
+def _repo_by_id(repo_id: str) -> dict:
+    for repo in _load_repos():
+        if repo["id"] == repo_id:
+            return repo
+    raise ValueError(f"unknown repository: {repo_id}")
+
+
+def _repo_dir(repo: dict) -> Path:
+    return CACHE_ROOT / repo["id"]
+
+
+def _ensure_repo(repo: dict) -> tuple[Path, str]:
+    """Clone or refresh the cached public checkout for a configured repo."""
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)
-    log_path = CACHE_ROOT / "ovn-repo.log"
-    if not (OVN_REPO_DIR / ".git").is_dir():
-        if OVN_REPO_DIR.exists():
-            shutil.rmtree(OVN_REPO_DIR, ignore_errors=True)
+    repo_dir = _repo_dir(repo)
+    log_path = CACHE_ROOT / f"{repo['id']}-repo.log"
+    branch = repo["default_ref"]
+    if not (repo_dir / ".git").is_dir():
+        if repo_dir.exists():
+            shutil.rmtree(repo_dir, ignore_errors=True)
         rc = _run_logged(
             [
                 GIT_BIN,
@@ -231,65 +350,65 @@ def _ensure_ovn_repo() -> tuple[Path, str]:
                 "--depth",
                 "1",
                 "--branch",
-                OVN_REPO_BRANCH,
-                OVN_REPO_URL,
-                str(OVN_REPO_DIR),
+                branch,
+                repo["url"],
+                str(repo_dir),
             ],
             log_path,
             timeout=600,
         )
         if rc != 0:
             raise RuntimeError(
-                f"ovn-kubernetes clone failed (exit {rc}); see {log_path}"
+                f"{repo['id']} clone failed (exit {rc}); see {log_path}"
             )
     else:
         rc = _run_logged(
             [
                 GIT_BIN,
                 "-C",
-                str(OVN_REPO_DIR),
+                str(repo_dir),
                 "fetch",
                 "--depth",
                 "1",
                 "origin",
-                OVN_REPO_BRANCH,
+                branch,
             ],
             log_path,
             timeout=600,
         )
         if rc != 0:
             raise RuntimeError(
-                f"ovn-kubernetes fetch failed (exit {rc}); see {log_path}"
+                f"{repo['id']} fetch failed (exit {rc}); see {log_path}"
             )
         rc = _run_logged(
-            [GIT_BIN, "-C", str(OVN_REPO_DIR), "reset", "--hard", "FETCH_HEAD"],
+            [GIT_BIN, "-C", str(repo_dir), "reset", "--hard", "FETCH_HEAD"],
             log_path,
             timeout=120,
         )
         if rc != 0:
             raise RuntimeError(
-                f"ovn-kubernetes checkout failed (exit {rc}); see {log_path}"
+                f"{repo['id']} checkout failed (exit {rc}); see {log_path}"
             )
         # Drop untracked leftovers (e.g. .kube caches) so they cannot end up
         # packaged into the helm chart.
         rc = _run_logged(
-            [GIT_BIN, "-C", str(OVN_REPO_DIR), "clean", "-fdq"],
+            [GIT_BIN, "-C", str(repo_dir), "clean", "-fdq"],
             log_path,
             timeout=120,
         )
         if rc != 0:
             raise RuntimeError(
-                f"ovn-kubernetes clean failed (exit {rc}); see {log_path}"
+                f"{repo['id']} clean failed (exit {rc}); see {log_path}"
             )
 
     rc, out, err = _run_capture(
-        [GIT_BIN, "-C", str(OVN_REPO_DIR), "rev-parse", "HEAD"], timeout=30
+        [GIT_BIN, "-C", str(repo_dir), "rev-parse", "HEAD"], timeout=30
     )
     if rc != 0:
         raise RuntimeError(
-            (err or out).strip() or "cannot read ovn-kubernetes revision"
+            (err or out).strip() or f"cannot read {repo['id']} revision"
         )
-    return OVN_REPO_DIR, out.strip()
+    return repo_dir, out.strip()
 
 
 def _ovn_pods_ready(kubeconfig: Path) -> bool:
@@ -313,10 +432,15 @@ def _ovn_pods_ready(kubeconfig: Path) -> bool:
 
 
 def deploy_ovn(
-    name: str, ovn_image: str, cluster_dir: Path, local_registry: bool = False
+    name: str,
+    ovn_image: str,
+    cluster_dir: Path,
+    repo_spec: dict | None = None,
+    local_registry: bool = False,
 ) -> dict:
     """Deploy ovn-kubernetes into an existing kind cluster with the given image."""
-    repo, repo_sha = _ensure_ovn_repo()
+    repo_spec = repo_spec or _repo_by_id(DEFAULT_REPO_ID)
+    repo, repo_sha = _ensure_repo(repo_spec)
     script = repo / "contrib" / "kind.sh"
     if not script.is_file():
         raise RuntimeError(f"deploy script missing: {script}")
@@ -506,23 +630,90 @@ def _push_image(image: str, log: Path) -> None:
     raise RuntimeError(f"image push failed (exit {rc}); see {log}")
 
 
-def _build_ovn_image(worktree: Path, image: str, cluster_dir: Path) -> None:
+def _build_repo_image(
+    worktree: Path, repo_spec: dict, image: str, cluster_dir: Path
+) -> None:
     log = cluster_dir / "build.log"
+    command = repo_spec["build_cmd"].format(image=image)
     rc = _run_logged(
-        [
-            MAKE_BIN,
-            "-C",
-            str(worktree / "dist" / "images"),
-            f"IMAGE={image}",
-            "OCI_BIN=podman",
-            f"{OVN_IMAGE_FAMILY}-image",
-        ],
+        [BASH_BIN, "-c", command],
         log,
         timeout=OVN_BUILD_TIMEOUT,
         cwd=worktree,
     )
     if rc != 0:
         raise RuntimeError(f"image build failed (exit {rc}); see {log}")
+
+
+def _deploy_manifests(
+    name: str,
+    repo_spec: dict,
+    worktree: Path,
+    image: str,
+    cluster_dir: Path,
+) -> dict:
+    """Apply a plugin repo's manifests with the freshly built image."""
+    kubeconfig = cluster_dir / "kubeconfig.yaml"
+    if not kubeconfig.is_file():
+        raise FileNotFoundError(f"kubeconfig missing for cluster {name}")
+    log = cluster_dir / "deploy.log"
+    rendered_dir = cluster_dir / "rendered"
+    rendered_dir.mkdir(exist_ok=True)
+    prefixes = repo_spec.get("image_prefixes") or []
+    for rel in repo_spec["manifests"]:
+        source = worktree / rel
+        if not source.is_file():
+            raise RuntimeError(f"manifest missing: {rel}")
+        text = source.read_text(encoding="utf-8")
+        for prefix in prefixes:
+            # Replace the whole image token so a manifest pinned to :latest or
+            # :stable resolves to the image built from this source.
+            text = re.sub(
+                rf"(image:\s*){re.escape(prefix)}(?::\S+)?",
+                lambda match: f"{match.group(1)}{image}",
+                text,
+            )
+        rendered = rendered_dir / Path(rel).name
+        rendered.write_text(text, encoding="utf-8")
+        rc = _run_logged(
+            [
+                KUBECTL_BIN,
+                "--kubeconfig",
+                str(kubeconfig),
+                "apply",
+                "-f",
+                str(rendered),
+            ],
+            log,
+            timeout=600,
+        )
+        if rc != 0:
+            raise RuntimeError(f"manifest apply failed for {rel}; see {log}")
+
+    for selector in repo_spec.get("wait_pods") or []:
+        namespace, _, labels = selector.partition(":")
+        rc = _run_logged(
+            [
+                KUBECTL_BIN,
+                "--kubeconfig",
+                str(kubeconfig),
+                "-n",
+                namespace or "kube-system",
+                "wait",
+                "--for=condition=ready",
+                "pods",
+                "-l",
+                labels,
+                "--timeout=300s",
+            ],
+            log,
+            timeout=360,
+        )
+        if rc != 0:
+            raise RuntimeError(
+                f"pods matching {labels!r} did not become ready; see {log}"
+            )
+    return {"image": image, "deployed_at": common.utc_now()}
 
 
 def _resolve_commit(repo: Path, rev: str, log: Path) -> str:
@@ -544,7 +735,9 @@ def _resolve_commit(repo: Path, rev: str, log: Path) -> str:
     return out.strip()
 
 
-def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, dict]:
+def _resolve_source(
+    payload: dict, name: str, cluster_dir: Path, repo_spec: dict
+) -> tuple[str, dict]:
     """Turn a source spec into a deployable image reference plus provenance."""
     source = payload.get("source") or {}
     if not source and payload.get("ovn_image"):
@@ -564,7 +757,7 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
     if source_type == "git":
         url = common.validate_git_url(source.get("url"))
         ref = common.validate_git_ref(source.get("ref"))
-        repo, repo_sha = _ensure_ovn_repo()
+        repo, repo_sha = _ensure_repo(repo_spec)
         build_log = cluster_dir / "build.log"
         rc = _run_logged(
             [GIT_BIN, "-C", str(repo), "fetch", "--depth", "1", url, ref],
@@ -603,7 +796,7 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
             raise RuntimeError(f"worktree create failed (exit {rc}); see {build_log}")
 
         image = (
-            f"{REGISTRY_HOST_REF}/ovn-daemonset-{OVN_IMAGE_FAMILY}"
+            f"{REGISTRY_HOST_REF}/{repo_spec['image_name']}"
             f":branch-{commit[:12]}"
         )
         if not _image_in_registry(image):
@@ -620,11 +813,12 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
                 if rc == 0:
                     _run_capture([PODMAN_BIN, "tag", legacy, image], timeout=60)
                 else:
-                    _build_ovn_image(worktree, image, cluster_dir)
+                    _build_repo_image(worktree, repo_spec, image, cluster_dir)
             _push_image(image, build_log)
 
         return image, {
             "type": "git",
+            "repo": repo_spec["id"],
             "url": url,
             "ref": ref,
             "commit": commit,
@@ -644,7 +838,7 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
         raise ValueError("patch checksum mismatch")
     base_sha = common.validate_base_sha(source.get("base_sha"))
 
-    repo, repo_sha = _ensure_ovn_repo()
+    repo, repo_sha = _ensure_repo(repo_spec)
     build_log = cluster_dir / "build.log"
     base = _resolve_commit(repo, base_sha or repo_sha, build_log)
 
@@ -678,7 +872,7 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
         )
 
     image = (
-        f"{REGISTRY_HOST_REF}/ovn-daemonset-{OVN_IMAGE_FAMILY}"
+        f"{REGISTRY_HOST_REF}/{repo_spec['image_name']}"
         f":patch-{patch_sha[:12]}"
     )
     if not _image_in_registry(image):
@@ -691,11 +885,12 @@ def _resolve_source(payload: dict, name: str, cluster_dir: Path) -> tuple[str, d
             if rc == 0:
                 _run_capture([PODMAN_BIN, "tag", legacy, image], timeout=60)
             else:
-                _build_ovn_image(worktree, image, cluster_dir)
+                _build_repo_image(worktree, repo_spec, image, cluster_dir)
         _push_image(image, build_log)
 
     return image, {
         "type": "patch",
+        "repo": repo_spec["id"],
         "base_sha": base,
         "patch_sha256": patch_sha,
         "image": image,
@@ -713,6 +908,12 @@ def create_cluster(payload: dict) -> dict:
     with MUTATION_LOCK:
         existing = _kind_clusters()
         name, workers, image, source = _validate_create(payload, existing)
+        repo_id = common.validate_repo(payload.get("repo")) or DEFAULT_REPO_ID
+        repo_spec = _repo_by_id(repo_id) if source else None
+        if source and repo_spec["deploy"] != "kind-sh" and source["type"] == "image":
+            raise ValueError(
+                f"repository {repo_spec['id']} deploys from source, not an image ref"
+            )
         cluster_dir = CLUSTER_ROOT / name
         if cluster_dir.exists():
             raise FileExistsError(f"cluster directory already exists: {cluster_dir}")
@@ -760,14 +961,34 @@ def create_cluster(payload: dict) -> dict:
 
             if source:
                 meta["phase"] = "deploying"
+                meta["repo"] = repo_spec["id"]
                 _write_meta(cluster_dir, meta)
                 local_registry = source.get("type") != "image"
                 if local_registry:
                     _ensure_registry(name, cluster_dir)
-                ovn_image, source_meta = _resolve_source(payload, name, cluster_dir)
-                meta["ovn"] = deploy_ovn(
-                    name, ovn_image, cluster_dir, local_registry=local_registry
+                ovn_image, source_meta = _resolve_source(
+                    payload, name, cluster_dir, repo_spec
                 )
+                if repo_spec["deploy"] == "kind-sh":
+                    deploy_meta = deploy_ovn(
+                        name,
+                        ovn_image,
+                        cluster_dir,
+                        repo_spec,
+                        local_registry=local_registry,
+                    )
+                else:
+                    deploy_meta = _deploy_manifests(
+                        name,
+                        repo_spec,
+                        BUILD_ROOT / name,
+                        ovn_image,
+                        cluster_dir,
+                    )
+                    deploy_meta["repo_sha"] = source_meta.get("commit") or source_meta.get(
+                        "base_sha", ""
+                    )
+                meta["ovn"] = deploy_meta
                 meta["ovn_image"] = ovn_image
                 meta["source"] = source_meta
                 _write_meta(cluster_dir, meta)
@@ -812,8 +1033,19 @@ def delete_cluster(name: str) -> dict:
         worktree = BUILD_ROOT / name
         if worktree.exists():
             shutil.rmtree(worktree, ignore_errors=True)
+            repo_dir = OVN_REPO_DIR
+            meta_path = cluster_dir / "meta.json"
+            if meta_path.exists():
+                try:
+                    repo_id = json.loads(
+                        meta_path.read_text(encoding="utf-8")
+                    ).get("repo")
+                    if repo_id:
+                        repo_dir = _repo_dir(_repo_by_id(repo_id))
+                except (OSError, json.JSONDecodeError, ValueError):
+                    pass
             _run_capture(
-                [GIT_BIN, "-C", str(OVN_REPO_DIR), "worktree", "prune"], timeout=60
+                [GIT_BIN, "-C", str(repo_dir), "worktree", "prune"], timeout=60
             )
         shutil.rmtree(cluster_dir, ignore_errors=True)
         return {"name": name, "deleted": True}
@@ -914,6 +1146,19 @@ def health() -> dict:
         if rc == 0:
             ovn_repo = out.strip()
 
+    repo_cache = []
+    for repo in _load_repos():
+        repo_dir = _repo_dir(repo)
+        sha = None
+        if (repo_dir / ".git").is_dir():
+            rc, out, _ = _run_capture(
+                [GIT_BIN, "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
+                timeout=10,
+            )
+            if rc == 0:
+                sha = out.strip()
+        repo_cache.append({"id": repo["id"], "sha": sha})
+
     return {
         "ok": kind_rc == 0 and podman_rc == 0,
         "kind": (kind_out or kind_err).strip(),
@@ -921,6 +1166,7 @@ def health() -> dict:
         "storage_conf": str(ROOT / "config" / "storage.conf"),
         "clusters": clusters,
         "ovn_repo": ovn_repo,
+        "repos": repo_cache,
         "registry": registry,
     }
 
@@ -969,6 +1215,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if method == "GET" and parts == ["clusters"]:
                 self._send(200, {"clusters": list_clusters()})
+                return
+            if method == "GET" and parts == ["repos"]:
+                self._send(200, {"repos": list_repos()})
                 return
             if method == "GET" and len(parts) == 3 and parts[0] == "clusters" and parts[2] == "kubeconfig":
                 self._send(200, get_kubeconfig(parts[1]), "application/x-yaml")

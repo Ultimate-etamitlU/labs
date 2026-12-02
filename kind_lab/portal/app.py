@@ -92,6 +92,7 @@ def init_db() -> None:
             "base_sha",
             "git_url",
             "git_ref",
+            "repo",
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE clusters ADD COLUMN {column} TEXT")
@@ -202,6 +203,7 @@ def _create_task(row_id: int) -> None:
             "name": row["name"],
             "workers": row["workers"],
             "image": row["image"],
+            "repo": row["repo"] or "",
             "source": _source_payload(row),
         },
         timeout=3600,
@@ -316,6 +318,21 @@ def _expired(value: str) -> bool:
     return bool(value) and value <= common.utc_now()
 
 
+def agent_repos() -> list[dict]:
+    """Repositories the agent is configured to build and deploy."""
+    status, payload = agent_request("GET", "/repos", timeout=5)
+    if status != 200 or not isinstance(payload, dict):
+        return []
+    repos = payload.get("repos")
+    if not isinstance(repos, list):
+        return []
+    return [
+        repo
+        for repo in repos
+        if isinstance(repo, dict) and repo.get("id") and repo.get("url")
+    ]
+
+
 def agent_clusters() -> dict[str, dict]:
     """Cluster metadata reported by the agent, keyed by name."""
     status, payload = agent_request("GET", "/clusters", timeout=10)
@@ -370,6 +387,7 @@ def _cluster_views(agent_meta: dict[str, dict]) -> list[dict]:
                 "expires_at": row["expires_at"],
                 "error": row["error"],
                 "ovn_image": row["ovn_image"],
+                "repo": row["repo"] or "",
                 "source_type": row["source_type"] or "",
                 "patch_sha": (row["patch_sha256"] or "")[:12],
                 "git_commit": ((meta.get("source") or {}).get("commit") or "")[:8],
@@ -387,6 +405,7 @@ def index():
     return render_template(
         "index.html",
         clusters=_cluster_views(agent_clusters()),
+        repos=agent_repos(),
         total_created=clusters_created(),
         health=health if isinstance(health, dict) else {"error": _error_text(health)},
         health_ok=bool(health_ok),
@@ -416,6 +435,14 @@ def create_cluster_form():
         base_sha = ""
         git_url = ""
         git_ref = ""
+        repo = ""
+        if source_type != "image":
+            repo_ids = [str(item["id"]) for item in agent_repos()]
+            if not repo_ids:
+                raise ValueError("agent repository list is unavailable")
+            repo = common.validate_repo(request.form.get("repo")) or repo_ids[0]
+            if repo not in repo_ids:
+                raise ValueError("selected repository is not configured")
         if source_type == "image":
             ovn_image = common.validate_ovn_image(request.form.get("ovn_image"))
         elif source_type == "git":
@@ -477,9 +504,9 @@ def create_cluster_form():
         cursor = conn.execute(
             "INSERT INTO clusters "
             "(name, workers, image, ovn_image, source_type, patch_name, "
-            "patch_sha256, base_sha, git_url, git_ref, status, created_at, "
+            "patch_sha256, base_sha, git_url, git_ref, repo, status, created_at, "
             "expires_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', ?, ?)",
             (
                 name,
                 workers,
@@ -491,6 +518,7 @@ def create_cluster_form():
                 base_sha,
                 git_url,
                 git_ref,
+                repo,
                 common.utc_now(),
                 common.utc_after(ttl_hours),
             ),

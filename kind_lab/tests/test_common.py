@@ -113,6 +113,13 @@ class SourceTests(unittest.TestCase):
             common.validate_git_ref("merge-requests/3/head"), "merge-requests/3/head"
         )
 
+    def test_repo(self):
+        self.assertEqual(common.validate_repo("ovn-kubernetes"), "ovn-kubernetes")
+        self.assertEqual(common.validate_repo(""), "")
+        for value in ("x", "Bad", "-repo", "a" * 41, "../etc"):
+            with self.assertRaises(ValueError):
+                common.validate_repo(value)
+
     def test_base_sha(self):
         self.assertEqual(common.validate_base_sha(""), "")
         self.assertEqual(common.validate_base_sha("ABC1234"), "abc1234")
