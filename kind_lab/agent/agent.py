@@ -631,12 +631,13 @@ def _push_image(image: str, log: Path) -> None:
 
 
 def _build_context(worktree: Path, name: str) -> Path:
-    """Copy a worktree into a plain directory without git metadata.
+    """Copy a worktree into a self-contained git repository.
 
     Plugin build scripts run git inside their build container (for example to
     derive a version), but a worktree's .git is a file pointing at the parent
-    repository, which does not exist inside the container. Build from a plain
-    copy instead.
+    repository, whose path does not exist inside the container. Copy the tree
+    and initialise a throwaway repository so those scripts succeed; the source
+    revision stays recorded in meta.json.
     """
     context = BUILD_ROOT / f"{name}-src"
     shutil.rmtree(context, ignore_errors=True)
@@ -646,6 +647,29 @@ def _build_context(worktree: Path, name: str) -> Path:
         symlinks=True,
         ignore=shutil.ignore_patterns(".git"),
     )
+    rc, _, err = _run_capture([GIT_BIN, "-C", str(context), "init", "-q"], timeout=60)
+    if rc != 0:
+        raise RuntimeError(f"cannot prepare build context: {err.strip()}")
+    rc, _, err = _run_capture([GIT_BIN, "-C", str(context), "add", "-A"], timeout=900)
+    if rc != 0:
+        raise RuntimeError(f"cannot prepare build context: {err.strip()}")
+    rc, _, err = _run_capture(
+        [
+            GIT_BIN,
+            "-C",
+            str(context),
+            "-c",
+            "user.name=kind-lab",
+            "-c",
+            "user.email=kind-lab@localhost",
+            "commit",
+            "-qm",
+            "kind-lab build context",
+        ],
+        timeout=300,
+    )
+    if rc != 0:
+        raise RuntimeError(f"cannot prepare build context: {err.strip()}")
     return context
 
 
