@@ -630,6 +630,31 @@ def _push_image(image: str, log: Path) -> None:
     raise RuntimeError(f"image push failed (exit {rc}); see {log}")
 
 
+def _build_context(worktree: Path, name: str) -> Path:
+    """Copy a worktree into a plain directory without git metadata.
+
+    Plugin build scripts run git inside their build container (for example to
+    derive a version), but a worktree's .git is a file pointing at the parent
+    repository, which does not exist inside the container. Build from a plain
+    copy instead.
+    """
+    context = BUILD_ROOT / f"{name}-src"
+    shutil.rmtree(context, ignore_errors=True)
+    shutil.copytree(
+        worktree,
+        context,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(".git"),
+    )
+    return context
+
+
+def _build_dir(worktree: Path, name: str, repo_spec: dict) -> Path:
+    if repo_spec["deploy"] == "manifests":
+        return _build_context(worktree, name)
+    return worktree
+
+
 def _build_repo_image(
     worktree: Path, repo_spec: dict, image: str, cluster_dir: Path
 ) -> None:
@@ -813,7 +838,12 @@ def _resolve_source(
                 if rc == 0:
                     _run_capture([PODMAN_BIN, "tag", legacy, image], timeout=60)
                 else:
-                    _build_repo_image(worktree, repo_spec, image, cluster_dir)
+                    _build_repo_image(
+                        _build_dir(worktree, name, repo_spec),
+                        repo_spec,
+                        image,
+                        cluster_dir,
+                    )
             _push_image(image, build_log)
 
         return image, {
@@ -885,7 +915,12 @@ def _resolve_source(
             if rc == 0:
                 _run_capture([PODMAN_BIN, "tag", legacy, image], timeout=60)
             else:
-                _build_repo_image(worktree, repo_spec, image, cluster_dir)
+                _build_repo_image(
+                        _build_dir(worktree, name, repo_spec),
+                        repo_spec,
+                        image,
+                        cluster_dir,
+                    )
         _push_image(image, build_log)
 
     return image, {
@@ -978,10 +1013,11 @@ def create_cluster(payload: dict) -> dict:
                         local_registry=local_registry,
                     )
                 else:
+                    context = BUILD_ROOT / f"{name}-src"
                     deploy_meta = _deploy_manifests(
                         name,
                         repo_spec,
-                        BUILD_ROOT / name,
+                        context if context.is_dir() else BUILD_ROOT / name,
                         ovn_image,
                         cluster_dir,
                     )
@@ -1047,6 +1083,7 @@ def delete_cluster(name: str) -> dict:
             _run_capture(
                 [GIT_BIN, "-C", str(repo_dir), "worktree", "prune"], timeout=60
             )
+        shutil.rmtree(BUILD_ROOT / f"{name}-src", ignore_errors=True)
         shutil.rmtree(cluster_dir, ignore_errors=True)
         return {"name": name, "deleted": True}
 
