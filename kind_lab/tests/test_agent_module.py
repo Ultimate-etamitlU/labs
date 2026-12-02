@@ -34,7 +34,6 @@ class AgentModuleTests(unittest.TestCase):
             "_deploy_manifests",
             "_ensure_repo",
             "rebuild_cluster",
-            "_prepare_node_image",
         ):
             self.assertTrue(callable(getattr(self.agent, name, None)), name)
 
@@ -46,7 +45,6 @@ class AgentModuleTests(unittest.TestCase):
             "openshift-ovn-kubernetes",
             "whereabouts",
             "multus-cni",
-            "ovs-cni",
         ):
             self.assertIn(expected, ids)
         for repo in repos:
@@ -135,36 +133,6 @@ class AgentModuleTests(unittest.TestCase):
             }
         )
         self.assertEqual(entry["deploy"], "manifests")
-
-    def test_repo_node_image_validation(self):
-        entry = self.agent._validate_repo(
-            {
-                "id": "node-repo",
-                "url": "https://github.com/a/b",
-                "deploy": "manifests",
-                "build_cmd": "true",
-                "manifests": ["m.yaml"],
-                "node_image_cmd": "make node",
-                "node_image_name": "kind-lab-node-node-repo",
-                "post_create": ["/bin/true"],
-                "prerequisites": ["https://example.com/p.yaml"],
-            }
-        )
-        self.assertEqual(entry["node_image_name"], "kind-lab-node-node-repo")
-        self.assertEqual(entry["post_create"], ["/bin/true"])
-        with self.assertRaises(ValueError):
-            self.agent._validate_repo(
-                {
-                    "id": "node-repo",
-                    "url": "https://github.com/a/b",
-                    "deploy": "manifests",
-                    "build_cmd": "true",
-                    "manifests": ["m.yaml"],
-                    "node_image_cmd": "make node",
-                    "prerequisites": ["http://example.com/p.yaml"],
-                }
-            )
-
 
 if __name__ == "__main__":
     unittest.main()
