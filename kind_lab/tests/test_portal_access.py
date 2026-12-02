@@ -266,6 +266,57 @@ class PortalAccessTests(unittest.TestCase):
         self.assertIn(b"abcdef1", response.data)
         self.assertIn(b"pods ready after nonzero exit", response.data)
 
+    def test_rebuild_running_cluster(self):
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute(
+                "INSERT INTO clusters "
+                "(name, workers, image, status, source_type, git_url, git_ref, repo, "
+                "created_at, expires_at) "
+                "VALUES ('rebuild-test', 1, 'kindest/node:v1.34.0', 'running', "
+                "'git', 'https://github.com/example/ovn-kubernetes', 'master', "
+                "'ovn-kubernetes', ?, ?)",
+                (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
+            )
+            row_id = conn.execute(
+                "SELECT id FROM clusters WHERE name = 'rebuild-test'"
+            ).fetchone()["id"]
+
+        submitted = {}
+
+        def fake_submit(fn, row_id_arg):
+            submitted["fn"] = fn.__name__
+            submitted["row_id"] = row_id_arg
+
+        with patch.object(self.app_module.EXECUTOR, "submit", side_effect=fake_submit):
+            response = self.client.post(f"/clusters/{row_id}/rebuild")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(submitted["fn"], "_rebuild_task")
+        with closing(self.app_module.db()) as conn:
+            row = conn.execute(
+                "SELECT status FROM clusters WHERE id = ?", (row_id,)
+            ).fetchone()
+        self.assertEqual(row["status"], "creating")
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute("DELETE FROM clusters WHERE id = ?", (row_id,))
+
+    def test_rebuild_rejects_cluster_without_source(self):
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute(
+                "INSERT INTO clusters "
+                "(name, workers, image, status, created_at, expires_at) "
+                "VALUES ('rebuild-nosource', 1, 'kindest/node:v1.34.0', 'running', ?, ?)",
+                (self.app_module.common.utc_now(), self.app_module.common.utc_after(1)),
+            )
+            row_id = conn.execute(
+                "SELECT id FROM clusters WHERE name = 'rebuild-nosource'"
+            ).fetchone()["id"]
+
+        response = self.client.post(f"/clusters/{row_id}/rebuild")
+        self.assertEqual(response.status_code, 302)
+        with closing(self.app_module.db()) as conn, conn:
+            conn.execute("DELETE FROM clusters WHERE id = ?", (row_id,))
+
     def test_terminal_page_loads_without_login(self):
         with closing(self.app_module.db()) as conn, conn:
             cursor = conn.execute(

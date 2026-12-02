@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Small CLI for the kind-lab portal. Requires curl and python3.
+set -euo pipefail
+
+PORTAL="${KLAB_PORTAL:-http://127.0.0.1:8080}"
+PORTAL="${PORTAL%/}"
+
+usage() {
+  cat <<'EOF'
+Usage: klab <command> [options]
+
+Commands:
+  list                        List clusters
+  repos                       List configured repositories
+  create --name N [options]   Create a cluster
+  delete NAME                 Delete a cluster
+  rebuild NAME                Rebuild a cluster from its source and redeploy
+  kubeconfig NAME [FILE]      Print or download a cluster kubeconfig
+  logs NAME [LINES]           Show recent create/build/deploy logs
+
+create options:
+  --repo ID        Repository id (default ovn-kubernetes)
+  --ref REF        Branch/tag (default: repository default)
+  --pr URL         GitHub/GitLab PR or MR URL (git source)
+  --patch FILE     Patch file to apply (patch source)
+  --base SHA       Base commit for the patch
+  --image IMAGE    Prebuilt image reference (image source)
+  --workers N      Worker count (default 1)
+  --ttl HOURS      Lifetime in hours (default 24)
+  --node-image IMG Node image (default kindest/node:v1.34.0)
+
+Environment:
+  KLAB_PORTAL      Portal base URL (default http://127.0.0.1:8080)
+EOF
+}
+
+need_name() {
+  [ -n "${1:-}" ] || { echo "cluster name required" >&2; exit 2; }
+}
+
+row_id() {
+  curl -sS "$PORTAL/api/clusters" | python3 -c '
+import json, sys
+name = sys.argv[1]
+for row in json.load(sys.stdin):
+    if row.get("name") == name:
+        print(row["id"])
+        break
+else:
+    sys.exit(3)
+' "$1"
+}
+
+cmd_list() {
+  { printf '%-24s %-12s %-24s %-7s %-20s %s\n' NAME STATUS REPO PORT CREATED EXPIRES
+    curl -sS "$PORTAL/api/clusters" | python3 -c '
+import json, sys
+for r in json.load(sys.stdin):
+    print("%-24s %-12s %-24s %-7s %-20s %s" % (
+        r["name"], r["status"], r.get("repo") or "-",
+        r.get("api_port") or "-", r["created_at"], r["expires_at"]))
+'
+  }
+}
+
+cmd_repos() {
+  curl -sS "$PORTAL/api/repos" | python3 -c '
+import json, sys
+for r in json.load(sys.stdin):
+    print("%-28s %-38s %s" % (r["id"], r["label"], r["url"]))
+'
+}
+
+cmd_create() {
+  local name="" repo="" ref="" pr="" patch="" base="" image="" workers="1" ttl="24"
+  local node_image=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name) name="$2"; shift 2 ;;
+      --repo) repo="$2"; shift 2 ;;
+      --ref) ref="$2"; shift 2 ;;
+      --pr) pr="$2"; shift 2 ;;
+      --patch) patch="$2"; shift 2 ;;
+      --base) base="$2"; shift 2 ;;
+      --image) image="$2"; shift 2 ;;
+      --workers) workers="$2"; shift 2 ;;
+      --ttl) ttl="$2"; shift 2 ;;
+      --node-image) node_image="$2"; shift 2 ;;
+      *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+  done
+  need_name "$name"
+
+  local args=(-sS -o /dev/null -w '%{http_code}\n' -X POST "$PORTAL/clusters")
+  args+=(-F "name=$name" -F "workers=$workers" -F "ttl_hours=$ttl")
+  [ -n "$node_image" ] && args+=(-F "image=$node_image")
+
+  if [ -n "$image" ]; then
+    args+=(-F "source_type=image" -F "ovn_image=$image")
+  elif [ -n "$patch" ]; then
+    [ -f "$patch" ] || { echo "patch file not found: $patch" >&2; exit 2; }
+    args+=(-F "source_type=patch" -F "patch=@$patch")
+    [ -n "$repo" ] && args+=(-F "repo=$repo")
+    [ -n "$base" ] && args+=(-F "base_sha=$base")
+  else
+    [ -n "$repo" ] && args+=(-F "repo=$repo")
+    args+=(-F "source_type=git")
+    if [ -n "$pr" ]; then
+      args+=(-F "git_ref=$pr")
+    else
+      [ -n "$ref" ] || { echo "--ref or --pr required for git source" >&2; exit 2; }
+      args+=(-F "git_ref=$ref")
+    fi
+  fi
+
+  code=$(curl "${args[@]}")
+  [ "$code" = "302" ] || { echo "create failed (HTTP $code)" >&2; exit 1; }
+  echo "Creating $name (watch: klab list)"
+}
+
+cmd_delete() {
+  need_name "${1:-}"
+  local id
+  id=$(row_id "$1")
+  curl -sS -o /dev/null -X POST "$PORTAL/clusters/$id/delete"
+  echo "Deleting $1"
+}
+
+cmd_rebuild() {
+  need_name "${1:-}"
+  local id
+  id=$(row_id "$1")
+  curl -sS -o /dev/null -X POST "$PORTAL/clusters/$id/rebuild"
+  echo "Rebuilding $1"
+}
+
+cmd_kubeconfig() {
+  need_name "${1:-}"
+  local id
+  id=$(row_id "$1")
+  if [ -n "${2:-}" ]; then
+    curl -sS "$PORTAL/clusters/$id/kubeconfig" -o "$2"
+    echo "Wrote $2"
+  else
+    curl -sS "$PORTAL/clusters/$id/kubeconfig"
+  fi
+}
+
+cmd_logs() {
+  need_name "${1:-}"
+  local id
+  id=$(row_id "$1")
+  curl -sS "$PORTAL/clusters/$id/logs?lines=${2:-200}"
+}
+
+command="${1:-}"
+shift || true
+case "$command" in
+  list) cmd_list "$@" ;;
+  repos) cmd_repos "$@" ;;
+  create) cmd_create "$@" ;;
+  delete) cmd_delete "$@" ;;
+  rebuild) cmd_rebuild "$@" ;;
+  kubeconfig) cmd_kubeconfig "$@" ;;
+  logs) cmd_logs "$@" ;;
+  help|-h|--help|"") usage ;;
+  *) echo "unknown command: $command" >&2; usage >&2; exit 2 ;;
+esac

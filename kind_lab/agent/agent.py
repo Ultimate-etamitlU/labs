@@ -1210,15 +1210,17 @@ def create_cluster(payload: dict) -> dict:
                             )
 
             if source:
-                meta["phase"] = "deploying"
+                local_registry = source.get("type") != "image"
+                meta["phase"] = "building" if local_registry else "deploying"
                 meta["repo"] = repo_spec["id"]
                 _write_meta(cluster_dir, meta)
-                local_registry = source.get("type") != "image"
                 if local_registry:
                     _ensure_registry(name, cluster_dir)
                 ovn_image, source_meta = _resolve_source(
                     payload, name, cluster_dir, repo_spec
                 )
+                meta["phase"] = "deploying"
+                _write_meta(cluster_dir, meta)
                 if repo_spec["deploy"] == "kind-sh":
                     deploy_meta = deploy_ovn(
                         name,
@@ -1244,6 +1246,78 @@ def create_cluster(payload: dict) -> dict:
                 meta["source"] = source_meta
                 _write_meta(cluster_dir, meta)
 
+            meta["phase"] = "running"
+            _write_meta(cluster_dir, meta)
+        except Exception as exc:
+            meta["phase"] = "failed"
+            meta["error"] = str(exc)
+            try:
+                _write_meta(cluster_dir, meta)
+            except OSError:
+                pass
+            raise
+        return meta
+
+
+def rebuild_cluster(name: str, payload: dict) -> dict:
+    """Rebuild an existing cluster from the stored source and redeploy it."""
+    with MUTATION_LOCK:
+        name = common.validate_name(name)
+        cluster_dir = CLUSTER_ROOT / name
+        meta_path = cluster_dir / "meta.json"
+        if not meta_path.is_file() or PREFIX + name not in _kind_clusters():
+            raise FileNotFoundError(f"cluster {name} not found")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        source = _parse_source(payload)
+        if not source:
+            raise ValueError("rebuild requires a source")
+        repo_id = (
+            common.validate_repo(payload.get("repo"))
+            or str(meta.get("repo") or "")
+            or DEFAULT_REPO_ID
+        )
+        repo_spec = _repo_by_id(repo_id)
+        if repo_spec["deploy"] != "kind-sh" and source["type"] == "image":
+            raise ValueError(
+                f"repository {repo_spec['id']} deploys from source, not an image ref"
+            )
+
+        meta["phase"] = "building" if source["type"] != "image" else "deploying"
+        meta["repo"] = repo_spec["id"]
+        meta.pop("error", None)
+        _write_meta(cluster_dir, meta)
+        try:
+            local_registry = source["type"] != "image"
+            if local_registry:
+                _ensure_registry(name, cluster_dir)
+            ovn_image, source_meta = _resolve_source(
+                payload, name, cluster_dir, repo_spec
+            )
+            meta["phase"] = "deploying"
+            _write_meta(cluster_dir, meta)
+            if repo_spec["deploy"] == "kind-sh":
+                deploy_meta = deploy_ovn(
+                    name,
+                    ovn_image,
+                    cluster_dir,
+                    repo_spec,
+                    local_registry=local_registry,
+                )
+            else:
+                context = BUILD_ROOT / f"{name}-src"
+                deploy_meta = _deploy_manifests(
+                    name,
+                    repo_spec,
+                    context if context.is_dir() else BUILD_ROOT / name,
+                    ovn_image,
+                    cluster_dir,
+                )
+                deploy_meta["repo_sha"] = source_meta.get("commit") or source_meta.get(
+                    "base_sha", ""
+                )
+            meta["ovn"] = deploy_meta
+            meta["ovn_image"] = ovn_image
+            meta["source"] = source_meta
             meta["phase"] = "running"
             _write_meta(cluster_dir, meta)
         except Exception as exc:
@@ -1483,6 +1557,18 @@ class Handler(BaseHTTPRequestHandler):
                     lines = 500
                 lines = max(10, min(lines, 2000))
                 self._send(200, get_logs(parts[1], lines), "text/plain; charset=utf-8")
+                return
+            if method == "POST" and len(parts) == 3 and parts[0] == "clusters" and parts[2] == "rebuild":
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > 1024 * 1024:
+                    self._send(*_json_error(413, "request too large"))
+                    return
+                try:
+                    payload = json.loads(self.rfile.read(length) or b"{}")
+                except json.JSONDecodeError:
+                    self._send(*_json_error(400, "invalid JSON"))
+                    return
+                self._send(200, rebuild_cluster(parts[1], payload))
                 return
             if method == "POST" and len(parts) == 3 and parts[0] == "clusters" and parts[2] == "exec":
                 length = int(self.headers.get("Content-Length", "0"))

@@ -132,6 +132,11 @@
             <a class="button small" href="{{ url_for('cluster_kubeconfig', row_id=cluster.id) }}">Kubeconfig</a>
             <a class="button small ghost" href="{{ url_for('cluster_terminal', row_id=cluster.id) }}">Terminal</a>
             <a class="button small ghost" href="{{ url_for('cluster_logs', row_id=cluster.id) }}">Logs</a>
+            {% if cluster.status == 'running' and cluster.source_type %}
+            <form method="post" action="{{ url_for('rebuild_cluster_form', row_id=cluster.id) }}" onsubmit="return confirm('Rebuild {{ cluster.name }} from its source and redeploy?');">
+              <button class="small" type="submit">Rebuild</button>
+            </form>
+            {% endif %}
             <form method="post" action="{{ url_for('delete_cluster_form', row_id=cluster.id) }}" onsubmit="return confirm('Delete {{ cluster.name }} and all of its data?');">
               <button class="danger small" type="submit">Delete</button>
             </form>

@@ -149,6 +149,7 @@ tr:last-child td { border-bottom: 0; }
 }
 .badge.running { color: var(--ok); border-color: #1f5f2c; }
 .badge.creating { color: var(--warn); border-color: #6b4b12; }
+.badge.building { color: var(--accent); border-color: #1f4b6b; }
 .badge.deploying { color: var(--warn); border-color: #6b4b12; }
 .badge.deleting { color: var(--warn); border-color: #6b4b12; }
 .badge.error { color: var(--bad); border-color: #6b2522; }
