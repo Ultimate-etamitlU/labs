@@ -77,6 +77,14 @@
       ],
       "wait_pods": [
         "kube-system:app=ovs-cni"
+      ],
+      "node_image_name": "kind-lab-node-ovs-cni",
+      "node_image_cmd": "podman build -t {node_image} cluster/kind-node/",
+      "post_create": [
+        "/usr/share/openvswitch/scripts/ovs-ctl start --system-id=random"
+      ],
+      "prerequisites": [
+        "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/v4.0.1/deployments/multus-daemonset.yml"
       ]
     }
   ]
