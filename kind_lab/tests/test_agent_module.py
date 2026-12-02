@@ -51,6 +51,34 @@ class AgentModuleTests(unittest.TestCase):
             self.assertTrue(repo["url"].startswith("https://github.com/"))
             self.assertIn(repo["deploy"], {"kind-sh", "manifests"})
 
+    def test_build_context_has_git_metadata(self):
+        import subprocess
+
+        repo = Path(self.temp_dir.name) / "ctx-repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        (repo / "file.txt").write_text("hello\n", encoding="utf-8")
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "-C", str(repo), *identity, "add", "-A"], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), *identity, "commit", "-qm", "init"], check=True
+        )
+        worktree = Path(self.temp_dir.name) / "ctx-worktree"
+        subprocess.run(
+            ["git", "-C", str(repo), "worktree", "add", "--detach",
+             str(worktree), "HEAD"],
+            check=True,
+        )
+
+        context = self.agent._build_context(worktree, "ctx-demo")
+        result = subprocess.run(
+            ["git", "-C", str(context), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.strip())
+
     def test_repo_validation(self):
         with self.assertRaises(ValueError):
             self.agent._validate_repo({"id": "Bad", "url": "https://github.com/a/b"})
