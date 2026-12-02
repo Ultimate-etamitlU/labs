@@ -33,6 +33,8 @@ class AgentModuleTests(unittest.TestCase):
             "deploy_ovn",
             "_deploy_manifests",
             "_ensure_repo",
+            "rebuild_cluster",
+            "_prepare_node_image",
         ):
             self.assertTrue(callable(getattr(self.agent, name, None)), name)
 

@@ -138,6 +138,9 @@ To add a repository, add an entry with `id`, `label`, `url`, `default_ref`,
 `node_image_name`, `post_create`, and `prerequisites`. Build commands may use
 the `{image}` (and, for node images, `{node_image}`) placeholders.
 
+- The cluster **Rebuild** button re-runs the same source against the existing
+  cluster: rebuild the image (skipped when the revision is already in the
+  registry), then redeploy. The cluster itself is not recreated.
 - Build and deploy output go to `/kvm/kind-lab/clusters/<name>/build.log` and
   `deploy.log`; the Logs view shows them together with the create log.
 - The dashboard follows the cluster through `creating` → `deploying` →
@@ -149,6 +152,24 @@ the `{image}` (and, for node images, `{node_image}`) placeholders.
 - Build requires `git`, `helm`, `skopeo`, and `kubectl` on the host. Missing
   tools only block the deploy step; clusters without an image field still work.
 - Deploy timeout: `OVN_DEPLOY_TIMEOUT` (seconds, default 1800).
+
+## Command line
+
+`scripts/klab` is a thin curl wrapper over the same portal API:
+
+```bash
+export KLAB_PORTAL=http://lab.example.com:8080
+klab list
+klab repos
+klab create --name demo --repo whereabouts --ref master
+klab create --name fix --repo ovn-kubernetes --pr https://github.com/o/r/pull/123
+klab kubeconfig demo ./demo-kubeconfig.yaml
+klab logs demo 200
+klab rebuild demo
+klab delete demo
+```
+
+It needs `curl` and `python3`, and the portal must be reachable.
 
 ## Limits and defaults
 

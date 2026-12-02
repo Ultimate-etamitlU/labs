@@ -227,6 +227,31 @@ def _create_task(row_id: int) -> None:
             )
 
 
+def _rebuild_task(row_id: int) -> None:
+    row = row_by_id(row_id)
+    if row is None:
+        return
+    status, payload = agent_request(
+        "POST",
+        f"/clusters/{row['name']}/rebuild",
+        {"repo": row["repo"] or "", "source": _source_payload(row)},
+        timeout=3600,
+    )
+    with closing(db()) as conn, conn:
+        if 200 <= status < 300:
+            conn.execute(
+                "UPDATE clusters SET status = 'running', error = NULL "
+                "WHERE id = ? AND status = 'creating'",
+                (row_id,),
+            )
+        else:
+            conn.execute(
+                "UPDATE clusters SET status = 'error', error = ? "
+                "WHERE id = ? AND status = 'creating'",
+                (_error_text(payload), row_id),
+            )
+
+
 def _delete_task(row_id: int) -> None:
     row = row_by_id(row_id)
     if row is None:
@@ -372,7 +397,7 @@ def _cluster_views(agent_meta: dict[str, dict]) -> list[dict]:
         status = row["status"]
         if status == "creating":
             phase = meta.get("phase")
-            if phase in ("creating", "deploying", "running", "failed"):
+            if phase in ("creating", "building", "deploying", "running", "failed"):
                 status = "error" if phase == "failed" else phase
         ovn = meta.get("ovn") or {}
         repo_sha = ovn.get("repo_sha") or ""
@@ -544,6 +569,32 @@ def delete_cluster_form(row_id: int):
     EXECUTOR.submit(_delete_task, row_id)
     flash(f"Deleting {row['name']}", "ok")
     return redirect(url_for("index"))
+
+
+@app.post("/clusters/<int:row_id>/rebuild")
+def rebuild_cluster_form(row_id: int):
+    row = row_by_id(row_id)
+    if row is None:
+        abort(404)
+    if row["status"] != "running":
+        flash(f"{row['name']} is not running", "error")
+        return redirect(url_for("index"))
+    if not _source_payload(row):
+        flash(f"{row['name']} has no source to rebuild from", "error")
+        return redirect(url_for("index"))
+    with closing(db()) as conn, conn:
+        conn.execute(
+            "UPDATE clusters SET status = 'creating', error = NULL WHERE id = ?",
+            (row_id,),
+        )
+    EXECUTOR.submit(_rebuild_task, row_id)
+    flash(f"Rebuilding {row['name']}", "ok")
+    return redirect(url_for("index"))
+
+
+@app.get("/api/repos")
+def api_repos():
+    return jsonify(agent_repos())
 
 
 @app.get("/clusters/<int:row_id>/kubeconfig")
