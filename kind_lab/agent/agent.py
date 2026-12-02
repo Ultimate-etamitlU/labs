@@ -770,7 +770,9 @@ def _prepare_node_image(
             )
 
     context = _build_context(worktree, f"{name}-node")
-    image = f"{repo_spec['node_image_name']}:{commit[:12]}"
+    # Unqualified names are normalised to docker.io/library and kind tries to
+    # pull them; a localhost/ reference resolves to the local podman store.
+    image = f"localhost/{repo_spec['node_image_name']}:{commit[:12]}"
     rc, _, _ = _run_capture([PODMAN_BIN, "image", "exists", image], timeout=60)
     if rc == 0:
         return image
