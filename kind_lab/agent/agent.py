@@ -741,13 +741,40 @@ def _deploy_manifests(
 
     for selector in repo_spec.get("wait_pods") or []:
         namespace, _, labels = selector.partition(":")
+        namespace = namespace or "kube-system"
+        # Controllers need a moment to create pods, and kubectl wait fails
+        # immediately when the selector matches nothing yet.
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            rc, out, _ = _run_capture(
+                [
+                    KUBECTL_BIN,
+                    "--kubeconfig",
+                    str(kubeconfig),
+                    "-n",
+                    namespace,
+                    "get",
+                    "pods",
+                    "-l",
+                    labels,
+                    "--no-headers",
+                ],
+                timeout=30,
+            )
+            if rc == 0 and out.strip():
+                break
+            time.sleep(5)
+        else:
+            raise RuntimeError(
+                f"no pods matching {labels!r} appeared; see {log}"
+            )
         rc = _run_logged(
             [
                 KUBECTL_BIN,
                 "--kubeconfig",
                 str(kubeconfig),
                 "-n",
-                namespace or "kube-system",
+                namespace,
                 "wait",
                 "--for=condition=ready",
                 "pods",

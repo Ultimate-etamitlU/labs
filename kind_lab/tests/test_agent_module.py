@@ -79,6 +79,45 @@ class AgentModuleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.strip())
 
+    def test_deploy_manifests_renders_image_and_waits(self):
+        from unittest.mock import patch
+
+        root = Path(self.temp_dir.name)
+        cluster_dir = root / "clusters" / "manifests-demo"
+        cluster_dir.mkdir(parents=True)
+        (cluster_dir / "kubeconfig.yaml").write_text("apiVersion: v1\n", encoding="utf-8")
+        worktree = root / "src"
+        worktree.mkdir()
+        (worktree / "plugin.yml").write_text(
+            "spec:\n  image: ghcr.io/example/plugin:stable\n", encoding="utf-8"
+        )
+        repo_spec = {
+            "manifests": ["plugin.yml"],
+            "image_prefixes": ["ghcr.io/example/plugin"],
+            "wait_pods": ["kube-system:name=plugin"],
+        }
+        image = "127.0.0.1:5000/plugin:branch-abc123456789"
+        calls = {"get": 0}
+
+        def fake_capture(args, timeout=60):
+            if "get" in args:
+                calls["get"] += 1
+                return (0, "" if calls["get"] == 1 else "plugin-pod\n", "")
+            return 0, "", ""
+
+        with patch.object(self.agent, "_run_capture", side_effect=fake_capture):
+            with patch.object(self.agent, "_run_logged", return_value=0):
+                with patch.object(self.agent.time, "sleep", return_value=None):
+                    result = self.agent._deploy_manifests(
+                        "manifests-demo", repo_spec, worktree, image, cluster_dir
+                    )
+
+        rendered = (cluster_dir / "rendered" / "plugin.yml").read_text(encoding="utf-8")
+        self.assertIn(image, rendered)
+        self.assertNotIn("ghcr.io/example/plugin", rendered)
+        self.assertEqual(calls["get"], 2)
+        self.assertEqual(result["image"], image)
+
     def test_repo_validation(self):
         with self.assertRaises(ValueError):
             self.agent._validate_repo({"id": "Bad", "url": "https://github.com/a/b"})
